@@ -14,6 +14,9 @@
 
 import type { DeskPlan, DeskPlanLevel, PlanRole } from "@/lib/deskplan";
 import { PLAN_LEVEL_TONE } from "@/lib/deskplan";
+import { store } from "@/lib/store";
+import { SETTINGS_CHANGED_EVENT } from "@/components/terminal/SettingsDesk";
+import { useEffect, useState } from "react";
 
 const SUBHEAD: React.CSSProperties = {
   fontSize: 11,
@@ -70,6 +73,16 @@ function LevelRows({ levels }: { levels: DeskPlanLevel[] }) {
   );
 }
 
+export function useTradePlanEnabled(): boolean {
+  const [on, setOn] = useState(() => store.getTradePlanEnabled());
+  useEffect(() => {
+    const sync = () => setOn(store.getTradePlanEnabled());
+    window.addEventListener(SETTINGS_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, sync);
+  }, []);
+  return on;
+}
+
 export function DeskPlanPanel({
   plan,
   title = "Trade plan",
@@ -89,9 +102,12 @@ export function DeskPlanPanel({
   readNote?: string;
   bare?: boolean;
 }) {
+  const enabled = useTradePlanEnabled();
   const accent =
     plan.stanceTone === "pos" ? "var(--green)" : plan.stanceTone === "neg" ? "var(--red)" : "var(--grid)";
   const hasLevels = plan.levels.length > 0;
+
+  if (!enabled) return null;
 
   return (
     <div className={bare ? undefined : "panel"} style={bare ? { borderTop: "1px solid var(--grid)", paddingTop: 12, marginBottom: 10 } : undefined}>

@@ -6,6 +6,7 @@ import { DEFAULT_MODEL } from "@/lib/ai";
 import { useFreeModels } from "@/lib/useFreeModels";
 import { downloadBackup, parseBackup, restoreBackup } from "@/lib/backup";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
+import { notifySettingsChanged } from "@/components/terminal/SettingsDesk";
 import { EXPERIENCES, THEME_OPTIONS, useExperience } from "../experiences/ExperienceProvider";
 
 export default function SettingsPage() {
@@ -55,6 +56,7 @@ export default function SettingsPage() {
   const [explTrigger, setExplTrigger] = useState<"hover+click" | "click" | "off">("click");
   const [explAI, setExplAI] = useState(true);
   const [explCacheSize, setExplCacheSize] = useState(0);
+  const [tradePlan, setTradePlan] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const { experience, theme, resolved, setExperience, setTheme } = useExperience();
 
@@ -86,6 +88,7 @@ export default function SettingsPage() {
     setExplTrigger(store.getExplainTrigger());
     setExplAI(store.getExplainAI());
     setExplCacheSize(store.getExplainCacheSize());
+    setTradePlan(store.getTradePlanEnabled());
   }, []);
 
   return (
@@ -331,6 +334,27 @@ export default function SettingsPage() {
               <button className="ghost" onClick={() => { store.clearExplainCache(); setExplCacheSize(0); }}>CLEAR CACHE</button>
               <span className="pos">{esaved}</span>
             </div>
+          </div>
+        </div>
+        <div className="panel">
+          <p className="p-head">TRADE PLAN PANEL — WHAT TO TRADE / WHEN TO TAKE PROFIT</p>
+          <p className="muted" style={{ fontSize: 12.5 }}>
+            SHOWS THE PER-DESK READ: STANCE, LEVELS, PROFIT RULES, CONFLUENCE, AGAINST, INVALIDATION.
+            TURN OFF TO HIDE IT ON EVERY DESK AND MODULE PAGE.
+          </p>
+          <div className="cells" style={{ marginBottom: 12 }}>
+            <div className="cell">
+              <div className="lbl">Trade plan</div>
+              <div className={`val ${tradePlan ? "pos" : ""}`} style={{ fontSize: 14 }}>{tradePlan ? "ON" : "OFF"}</div>
+              <div className="sub">per-desk panel</div>
+            </div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--sub)", cursor: "pointer" }}>
+            <input type="checkbox" checked={tradePlan} onChange={(e) => setTradePlan(e.target.checked)} style={{ accentColor: "var(--amber)" }} />
+            SHOW TRADE PLAN PANELS ON DESKS
+          </label>
+          <div className="toolbar" style={{ marginTop: 10 }}>
+            <button className="btn" onClick={() => { store.setTradePlanEnabled(tradePlan); notifySettingsChanged(); setSaved("SAVED ✓"); }}>SAVE</button>
           </div>
         </div>
         <div className="panel">

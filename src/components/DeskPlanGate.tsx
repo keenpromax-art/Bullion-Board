@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { buildDailyPlan, type DeskPlan } from "@/lib/deskplan";
 import { useDeskFetch } from "@/lib/useDeskFetch";
+import { useTradePlanEnabled } from "@/components/DeskPlanPanel";
 
 interface AnalysisPayload {
   price?: number;
@@ -38,9 +39,9 @@ interface AnalysisPayload {
  * desk that already has its own loading and error handling. A failed plan fetch
  * must not replace a working desk with an error box.
  */
-export function useDailyPlan(symbol: string | null | undefined): DeskPlan | null {
-  const sym = (symbol ?? "").trim();
-  const url = sym ? `/api/analysis/3?symbol=${encodeURIComponent(sym)}&range=1y` : null;
+export function useDailyPlan(symbol: string | null | undefined, enabled = true): DeskPlan | null {
+   const sym = (symbol ?? "").trim();
+   const url = enabled && sym ? `/api/analysis/3?symbol=${encodeURIComponent(sym)}&range=1y` : null;
   const { data, err } = useDeskFetch<AnalysisPayload>(url);
   const [plan, setPlan] = useState<DeskPlan | null>(null);
 
@@ -200,7 +201,9 @@ export default function DeskPlanGate({
   title?: string;
   bare?: boolean;
 }) {
-  const plan = useDailyPlan(symbol);
+  const enabled = useTradePlanEnabled();
+  const plan = useDailyPlan(symbol, enabled);
+  if (!enabled) return null;
   if (!plan) return null;
   // Nothing usable came back (too few bars, no bands) - stay out of the way
   // rather than printing a NO DATA box above a desk that is showing fine.

@@ -44,6 +44,7 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
   const [explTrigger, setExplTrigger] = useState<"hover+click" | "click" | "off">("click");
   const [explAI, setExplAI] = useState(true);
   const [explCacheSize, setExplCacheSize] = useState(0);
+  const [tradePlan, setTradePlan] = useState(true);
 
   useEffect(() => {
     try {
@@ -52,9 +53,10 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
       setModel(m);
       if (!free.some((x) => x.id === m)) setCustomModel(m);
       setFkey(store.getFredKey());
-      setExplTrigger(store.getExplainTrigger());
-      setExplAI(store.getExplainAI());
-      setExplCacheSize(store.getExplainCacheSize());
+       setExplTrigger(store.getExplainTrigger());
+       setExplAI(store.getExplainAI());
+       setExplCacheSize(store.getExplainCacheSize());
+       setTradePlan(store.getTradePlanEnabled());
     } catch { /* ignore */ }
     fetch("/api/ai/status").then((r) => r.json()).then(setServer).catch(() => {});
     // Auto-verify on open, so the panel states a FACT instead of leaving the
@@ -77,8 +79,9 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
       store.setORKey(key.trim());
       store.setORModel(effectiveModel.trim() || DEFAULT_MODEL);
       store.setFredKey(fkey.trim());
-      store.setExplainTrigger(explTrigger);
-      store.setExplainAI(explAI);
+       store.setExplainTrigger(explTrigger);
+       store.setExplainAI(explAI);
+       store.setTradePlanEnabled(tradePlan);
       setSaved("SAVED ✓ — APPLIES TO ALL PANELS");
       notifySettingsChanged();
     } catch {
@@ -219,6 +222,21 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
           </div>
         </div>
       </div>
+
+       {/* TRADE PLAN PANEL */}
+       <div style={{ borderTop: "1px solid var(--grid)", paddingTop: 8 }}>
+         <div style={{ fontSize: 11, fontWeight: 700, color: "var(--amber)", letterSpacing: "0.08em", marginBottom: 6 }}>
+           TRADE PLAN PANEL
+         </div>
+         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "var(--sub)", cursor: "pointer" }}>
+           <input
+             type="checkbox" checked={tradePlan}
+             onChange={(e) => setTradePlan(e.target.checked)}
+             style={{ accentColor: "var(--amber)" }}
+           />
+           SHOW "WHAT TO TRADE / WHEN TO TAKE PROFIT" PANELS ON DESKS
+         </label>
+       </div>
 
       <div className="toolbar">
         <button className="btn" onClick={save}>SAVE</button>

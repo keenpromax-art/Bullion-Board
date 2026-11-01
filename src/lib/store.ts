@@ -31,6 +31,7 @@ const K = {
   explainTrigger: "iss.explain.trigger",
   explainAI: "iss.explain.ai",
   openingMarket: "iss.opening.market",
+  tradePlanEnabled: "iss.tradeplan.enabled",
 };
 
 // ---------- Explain cache (LRU, capped ~400 entries / ~400KB) ----------
@@ -263,5 +264,13 @@ export const store = {
   },
   setOpeningMarket(k: string): void {
     write(K.openingMarket, k);
+  },
+  // Show the per-desk trade-plan panel ("what to trade and when to take profit"
+  // / "how to read this"). Off hides every DeskPlanPanel on every surface.
+  getTradePlanEnabled(): boolean {
+    return read<boolean>(K.tradePlanEnabled, true);
+  },
+  setTradePlanEnabled(v: boolean): void {
+    write(K.tradePlanEnabled, v);
   },
 };
