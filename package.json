@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:fi": "node scripts/fi-math-tests.mjs && node scripts/fi-data-tests.mjs"
   },
   "dependencies": {
     "next": "14.2.5",

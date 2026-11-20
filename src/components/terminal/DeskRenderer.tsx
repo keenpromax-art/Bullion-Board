@@ -32,11 +32,13 @@ import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { buildDailyPlan } from "@/lib/deskplan";
 import { CalcDesks } from "@/components/CalcDesks";
 import { SeasonDesks } from "@/components/SeasonDesks";
+import { DividendCaptureDesk } from "@/components/DividendCaptureDesk";
 import { BookReader } from "@/components/BookDesks";
 import { NbSeasonDesk, NbSmaDesk, NbCorrDesk, NbOptDesk, NbMoversDesk, NbVolDesk, NbSectorDesk, NbIpoDesk, NbTerminalDesk } from "@/components/NotebookDesks";
 import { NotesMini } from "@/components/NotesDesk";
 import SettingsDesk from "./SettingsDesk";
 import { analyseChain, calcSuggestion, expiryToDays } from "@/lib/ochain";
+import FixedIncomeDesk, { FI_IDS } from "@/components/fi/FixedIncomeDesk";
 
 // Central desk dispatcher for Panel.tsx. Renders the SAME desk components
 // as /module/[id] but without page chrome (no CommandBar/StatusBar, no
@@ -68,6 +70,8 @@ export const SYMBOL_LESS = new Set([
   "76", "77", "78", "79", "80", "82", "83", "84",
   // 118 POLD — the subject is a person and a public register, not a security.
   "118",
+  // 120–131 FIXED INCOME — bonds are addressed by ISIN, not an equity ticker.
+  "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131",
 ]);
 
 function DeskHead({ funcId, symbol }: { funcId: string; symbol: string }) {
@@ -571,6 +575,10 @@ export default function DeskRenderer({ funcId, symbol, task, onOpen, onExpand, o
   if (funcId === "114") return <NexusDesk />;
   if (funcId === "115") return <BookReader />;
   if (funcId === "116") return <FrameDesk src="/universe" label="WORLD UNIVERSE" />;
+  if (funcId === "119") return <DividendCaptureDesk symbol={sym} />;
+  // FIXED INCOME (120–131) — one shared component for every desk, identical
+  // to the deep-link surface; no equity symbol chrome is applied.
+  if (FI_IDS.has(id)) return <FixedIncomeDesk id={id} />;
 
   if (!mod) return <p className="neg">UNKNOWN FUNCTION {funcId}.</p>;
 

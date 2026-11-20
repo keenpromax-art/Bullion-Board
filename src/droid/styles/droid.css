@@ -212,6 +212,16 @@ body:has(> #droid-root) { padding-bottom: 0; }
 }
 .dx-card + .dx-card { margin-top: 10px; }
 
+/* Fixed-income form fields — touch targets use the 44px droid minimum. */
+.dx-input {
+  width: 100%; min-height: var(--dx-touch); padding: 8px 10px;
+  background: var(--dx-panel-2); color: var(--dx-text);
+  border: 1px solid var(--dx-grid); border-radius: var(--dx-radius);
+  font-family: inherit; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.dx-input:focus { outline: none; border-color: var(--dx-amber); }
+.dx-input[readonly] { color: var(--dx-sub); }
+
 .dx-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .dx-grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 @media (max-width: 380px) { .dx-grid3 { grid-template-columns: 1fr 1fr; } }

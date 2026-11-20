@@ -36,6 +36,14 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/more/, "ALL DESKS"],
   [/^\/search/, "SEARCH"],
   [/^\/d\//, "DESK"],
+  [/^\/fi\/bond\//, "BOND DETAIL"],
+  [/^\/fi\/gsec/, "GOVERNMENT BONDS"],
+  [/^\/fi\/screener/, "BOND SCREENER"],
+  [/^\/fi\/curve/, "YIELD CURVE"],
+  [/^\/fi\/credit/, "CREDIT MONITOR"],
+  [/^\/fi\/auctions/, "AUCTIONS"],
+  [/^\/fi\/portfolio/, "PORTFOLIO RISK"],
+  [/^\/fi/, "FIXED INCOME"],
 ];
 
 const TOP_LEVEL = new Set(["/home", "/markets", "/watchlist", "/research", "/ai"]);

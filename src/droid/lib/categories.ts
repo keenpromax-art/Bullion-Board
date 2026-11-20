@@ -14,7 +14,8 @@ export type DeskGroup =
   | "DERIVATIVES"
   | "RISK"
   | "RESEARCH"
-  | "AI & TOOLS";
+  | "AI & TOOLS"
+  | "FIXED INCOME";
 
 export const GROUP_ORDER: DeskGroup[] = [
   "PRICE",
@@ -24,6 +25,7 @@ export const GROUP_ORDER: DeskGroup[] = [
   "RISK",
   "RESEARCH",
   "AI & TOOLS",
+  "FIXED INCOME",
 ];
 
 export const GROUP_ICON: Record<DeskGroup, string> = {
@@ -34,6 +36,7 @@ export const GROUP_ICON: Record<DeskGroup, string> = {
   RISK: "⚠",
   RESEARCH: "📰",
   "AI & TOOLS": "🤖",
+  "FIXED INCOME": "◈",
 };
 
 export const GROUP_BLURB: Record<DeskGroup, string> = {
@@ -44,6 +47,7 @@ export const GROUP_BLURB: Record<DeskGroup, string> = {
   RISK: "VAR · DRAWDOWN · BETA · VOLATILITY",
   RESEARCH: "NEWS · EVENTS · SCREENERS · MARKET",
   "AI & TOOLS": "AI CHAT · CALCULATORS · READERS · SETTINGS",
+  "FIXED INCOME": "G-SEC · YIELD CURVE · CREDIT · AUCTIONS · RISK",
 };
 
 // Category → group (terminal-native desks handled per-ID below).
@@ -65,6 +69,7 @@ const CATEGORY_GROUP: Record<string, DeskGroup> = {
   Terminal: "RESEARCH",
   AI: "AI & TOOLS",
   Tools: "AI & TOOLS",
+  "Fixed Income": "FIXED INCOME",
 };
 
 // Individual overrides so terminal-native desks land where a user expects.

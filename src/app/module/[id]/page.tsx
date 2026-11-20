@@ -20,6 +20,7 @@ import { BookReader } from "@/components/BookDesks";
 import { NbSeasonDesk, NbSmaDesk, NbCorrDesk, NbOptDesk, NbMoversDesk, NbVolDesk, NbSectorDesk, NbIpoDesk, NbTerminalDesk } from "@/components/NotebookDesks";
 import { WikiDesk, BibleDesk, LinkDesk, AIDesk } from "@/components/ReaderDesks";
 import { FilingsDesk } from "@/components/FilingDesks";
+import { DividendCaptureDesk } from "@/components/DividendCaptureDesk";
 import { PoliDesk } from "@/components/PoliDesks";
 import { PairDesk } from "@/components/PairTerminal";
 import { DVDesk, OwnDesk } from "@/components/DivOwnDesks";
@@ -28,6 +29,7 @@ import { LineChart, BarChart, AreaChart, HBars, Histogram, Donut, EquityDrawdown
 import OptionsStrategyDesk from "@/components/OptionsStrategyDesk";
 import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { buildDailyPlan } from "@/lib/deskplan";
+import FixedIncomeDesk, { FI_IDS } from "@/components/fi/FixedIncomeDesk";
 
 const NEWS_FEED: Record<string, string> = {
   "34": "company", "37": "company", "44": "finshots",
@@ -154,7 +156,7 @@ function Inner({ id }: { id: string }) {
 
   // Follow the URL on client-side desk hops (?symbol= changes without remount).
   useEffect(() => { setSymbol(symParam); }, [symParam, id]);
-  useEffect(() => { store.setTicker(symbol); }, [symbol]);
+  useEffect(() => { if (symbol) store.setTicker(symbol); }, [symbol]);
 
   // Retired IDs (21/69/74) fold into their survivors, preserving symbol+task.
   const target = resolveFuncId(id);
@@ -215,6 +217,14 @@ function Inner({ id }: { id: string }) {
     return (
       <Shell code={code} symbol={symbol} onTicker={setSymbol} status={status} task={task} funcId={id}>
         <PoliDesk initialMode={poliModeParam} />
+      </Shell>
+    );
+  }
+
+  if (id === "119") {
+    return (
+      <Shell code={code} symbol={symbol} onTicker={setSymbol} status={status} task={task} funcId={id}>
+        <DividendCaptureDesk symbol={symbol} />
       </Shell>
     );
   }
@@ -625,6 +635,16 @@ function Inner({ id }: { id: string }) {
           <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{mod.label.toUpperCase()} · {mod.pyFn} · 12-POINT RISK TERMINAL</div>
         </div>
         <RiskTerminal symbol={symbol} />
+      </Shell>
+    );
+  }
+
+  // FIXED INCOME (120–131) — the same desk component used by workspace panels.
+  // No equity ticker is applied: bonds are addressed by ISIN inside the desk.
+  if (FI_IDS.has(id)) {
+    return (
+      <Shell code={code} symbol="" onTicker={setSymbol} status={status} task={task} funcId={id}>
+        <FixedIncomeDesk id={id} />
       </Shell>
     );
   }

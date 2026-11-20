@@ -1,12 +1,34 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChartAI } from "@/components/ChartAI";
 
 // Shared terminal chart kit — pure SVG, no dependencies.
 // Amber-on-black, tabular numerals, square panels.
 
 const W = 640;
+
+/**
+ * Charts used to render with preserveAspectRatio="none" and a fixed 640px
+ * viewBox. In a narrow panel that stretched circles into ovals. Measure the
+ * real pixel width and use it as the viewBox width so 1 SVG unit = 1 CSS px
+ * on both axes; dots stay round and the plot still fills the panel.
+ */
+function useChartWidth(fallback = W) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (isFinite(w) && w > 40) setWidth(Math.round(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, width };
+}
 
 export function useHoverIndex(count: number) {
   const [hover, setHover] = useState<number | null>(null);
@@ -65,7 +87,7 @@ function trimLead<T>(vals: (number | null)[][], extras: T[]): { vals: (number | 
   return { vals: vals.map((v) => v.slice(s)), extras: extras.slice(s) };
 }
 
-function segments(vals: (number | null)[], mn: number, mx: number, H: number, pad = 8): string[] {
+function segments(vals: (number | null)[], mn: number, mx: number, H: number, width = W, pad = 8): string[] {
   const segs: string[] = [];
   let cur: string[] = [];
   vals.forEach((v, i) => {
@@ -74,7 +96,7 @@ function segments(vals: (number | null)[], mn: number, mx: number, H: number, pa
       cur = [];
       return;
     }
-    const x = ((i / Math.max(vals.length - 1, 1)) * W).toFixed(1);
+    const x = ((i / Math.max(vals.length - 1, 1)) * width).toFixed(1);
     const y = (H - pad - ((v - mn) / (mx - mn || 1)) * (H - pad * 2)).toFixed(1);
     cur.push(`${x},${y}`);
   });
@@ -103,6 +125,7 @@ export function LineChart({ series, height = 140, yFmt = (v: number) => v.toFixe
   desk?: string;
   label?: string;
 }) {
+  const { ref: wrapRef, width: cw } = useChartWidth();
   const all = series.flatMap((s) => s.values).filter((v): v is number => v !== null && isFinite(v));
   if (!all.length) return <p className="muted">NO SERIES.</p>;
   const trimmed = trimLead(
@@ -122,15 +145,15 @@ export function LineChart({ series, height = 140, yFmt = (v: number) => v.toFixe
   const n = Math.max(...tseries.map((s) => s.values.length));
   const { hover, bind } = useHoverIndex(n);
   const yOf = (v: number) => height - 8 - ((v - mn) / (mx - mn || 1)) * (height - 16);
-  const xOf = (i: number) => (i / Math.max(n - 1, 1)) * W;
+  const xOf = (i: number) => (i / Math.max(n - 1, 1)) * cw;
   const showDots = n <= 12;
   const ariaLabel = series.map((s) => `${s.label}: last ${yFmt(lastOf(s.values) ?? 0)}`).join(", ");
   return (
     <div>
-      <div className="chart-wrap">
-        <svg viewBox={`0 0 ${W} ${height}`} style={{ width: "100%", height }} preserveAspectRatio="none" role="img" aria-label={ariaLabel} tabIndex={0} {...bind}>
-          {[0.25, 0.5, 0.75].map((f) => <line key={f} x1="0" x2={W} y1={height * f} y2={height * f} stroke="var(--grid)" strokeWidth="1" />)}
-          {tseries.map((s) => segments(s.values, mn, mx, height).map((d, i) => (
+      <div className="chart-wrap" ref={wrapRef}>
+        <svg viewBox={`0 0 ${cw} ${height}`} style={{ width: "100%", height }} role="img" aria-label={ariaLabel} tabIndex={0} {...bind}>
+          {[0.25, 0.5, 0.75].map((f) => <line key={f} x1="0" x2={cw} y1={height * f} y2={height * f} stroke="var(--grid)" strokeWidth="1" />)}
+          {tseries.map((s) => segments(s.values, mn, mx, height, cw).map((d, i) => (
             <polyline key={`${s.label}${i}`} points={d} fill="none" stroke={s.color} strokeWidth="2" strokeDasharray={s.dashed ? "5 3" : undefined} strokeLinejoin="round" strokeLinecap="round" />
           )))}
           {showDots && tseries.map((s) =>
@@ -186,6 +209,7 @@ export function AreaChart({ values, height = 120, color = "var(--sec)", fill = "
   values: (number | null)[]; height?: number; color?: string; fill?: string; fmt?: (v: number) => string;
   label?: string; dates?: string[]; symbol?: string; desk?: string;
 }) {
+  const { ref: wrapRef, width: cw } = useChartWidth();
   const tl = trimLead([values], values.map((_, i) => i));
   const vals = tl.vals[0];
   const tdates = dates?.slice(values.length - vals.length);
@@ -196,20 +220,20 @@ export function AreaChart({ values, height = 120, color = "var(--sec)", fill = "
   const { hover, bind } = useHoverIndex(n);
   const pts = vals.map((v, i) => {
     const vv = v === null || !isFinite(v) ? f[0] : v;
-    return `${((i / Math.max(n - 1, 1)) * W).toFixed(1)},${(height - 6 - ((vv - mn) / (mx - mn || 1)) * (height - 12)).toFixed(1)}`;
+    return `${((i / Math.max(n - 1, 1)) * cw).toFixed(1)},${(height - 6 - ((vv - mn) / (mx - mn || 1)) * (height - 12)).toFixed(1)}`;
   });
   const hv = hover !== null ? vals[hover] : null;
   return (
     <div>
-      <div className="chart-wrap">
-        <svg viewBox={`0 0 ${W} ${height}`} style={{ width: "100%", height }} preserveAspectRatio="none" role="img" aria-label={`${label}: last ${hv !== null && isFinite(hv) ? fmt(hv) : "—"}`} tabIndex={0} {...bind}>
-          <polygon points={`0,${height} ${pts.join(" ")} ${W},${height}`} fill={fill} />
+      <div className="chart-wrap" ref={wrapRef}>
+        <svg viewBox={`0 0 ${cw} ${height}`} style={{ width: "100%", height }} role="img" aria-label={`${label}: last ${hv !== null && isFinite(hv) ? fmt(hv) : "—"}`} tabIndex={0} {...bind}>
+          <polygon points={`0,${height} ${pts.join(" ")} ${cw},${height}`} fill={fill} />
           <polyline points={pts.join(" ")} fill="none" stroke={color} strokeWidth="1.8" />
           {hover !== null && (
             <g>
-              <line x1={(hover / Math.max(n - 1, 1)) * W} x2={(hover / Math.max(n - 1, 1)) * W} y1="0" y2={height} stroke="var(--amber)" strokeWidth="1" strokeDasharray="3 3" opacity="0.8" />
+              <line x1={(hover / Math.max(n - 1, 1)) * cw} x2={(hover / Math.max(n - 1, 1)) * cw} y1="0" y2={height} stroke="var(--amber)" strokeWidth="1" strokeDasharray="3 3" opacity="0.8" />
               {hv !== null && isFinite(hv) && (
-                <circle cx={(hover / Math.max(n - 1, 1)) * W} cy={height - 6 - ((hv - mn) / (mx - mn || 1)) * (height - 12)} r="4" fill={color} stroke="#000" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                <circle cx={(hover / Math.max(n - 1, 1)) * cw} cy={height - 6 - ((hv - mn) / (mx - mn || 1)) * (height - 12)} r="4" fill={color} stroke="#000" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
               )}
             </g>
           )}

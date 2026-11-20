@@ -124,9 +124,30 @@ m("117", "run_filings_intel", "Filings Intelligence", "Fundamental", "SEC EDGAR 
   // research, so it keeps its own category; the four regimes it reads publish
   // incomparable instruments, which the desk states before it shows anything.
   m("118", "run_politician_portfolio", "Politician Portfolio Tracker", "Governance", "US STOCK Act (House PTR register + Senate eFD JSON), UK Register of Financial Interests, and India ECI affidavit declarations via ADR — with each regime's real cadence and its real gaps."),
+  m("119", "run_dividend_capture", "Dividend Capture Backtest", "Fundamental", "Dividend capture backtest: buy 1/2/3 trading days before ex-date, hold 3M/6M/1Y/2Y/5Y/10Y — capital appreciation + dividend yield on cost = total return."),
 ];
 
 MODULES.push(...TERMINAL_DESKS);
+
+// FIXED INCOME & DEBT MARKETS division — IDs 120–131 are new allocations.
+// No existing ID is overwritten. Every desk is backed by /api/fi/[desk] and
+// rendered by the same component on the deep-link page and in workspace panels.
+const FIXED_INCOME_DESKS: ModuleInfo[] = [
+  m("120", "run_fi_overview", "Fixed Income Market Overview", "Fixed Income", "India-first debt board: NSE corporate/G-Sec tape, FRED India rates, US Treasury, FRBNY reference rates, RBI coverage notes and provenance."),
+  m("121", "run_fi_yield_curve", "Yield Curve Analytics", "Fixed Income", "Par pillars, bootstrapped zero curve, 1Y1Y/5Y5Y forwards, 2s10s slope; US Treasury XML and India NSE tape where published."),
+  m("122", "run_fi_gsec", "Government Securities", "Fixed Income", "G-Sec / T-Bill / SDL master tape with ISIN, coupon, maturity, price, YTM and change from the delayed NSE debt segment."),
+  m("123", "run_fi_corp_bonds", "Corporate Bonds & Credit", "Fixed Income", "NSE corporate debt tape, rating buckets, bond heatmap, spread to India 10Y and US IG/HY OAS history."),
+  m("124", "run_fi_credit_risk", "Credit Risk Analytics", "Fixed Income", "Spread by tape rating bucket, benchmark OAS and expected credit loss computed from user-supplied PD/LGD/EAD only."),
+  m("125", "run_fi_bond_valuation", "Bond Valuation & Pricing", "Fixed Income", "Cash-flow generation, clean/dirty price, accrued, YTM/YTW, Macaulay/modified duration, convexity, DV01 and cash-flow chart."),
+  m("126", "run_fi_ir_derivatives", "Interest Rate Derivatives", "Fixed Income", "Implied forwards, fair par-swap rate, FRA forward rates and swap MTM from the published curve; SOFR/Fed Funds board."),
+  m("127", "run_fi_auctions", "RBI & Debt Auctions", "Fixed Income", "Auction notice and result events from the official RBI press-release index with source links and explicit unknown-date gaps."),
+  m("128", "run_fi_money_market", "Money Market", "Fixed Income", "India call rate, T-Bill tape, SOFR, EFFR and Fed Funds; short-end board with monthly-vs-daily classification."),
+  m("129", "run_fi_portfolio_risk", "Fixed Income Portfolio & Risk", "Fixed Income", "User-held bond portfolio: market-value weighted duration/convexity, DV01, exact stress P&L, ECL and user-vol VaR."),
+  m("130", "run_fi_global", "Global Fixed Income", "Fixed Income", "US/Euro area/UK/Japan yields, US Treasury curve, ECB FX and NY Fed reference rates with per-series attribution."),
+  m("131", "run_fi_ai_research", "Fixed Income AI Research", "Fixed Income", "Six specialist analysts (rates, valuation, credit, auctions, portfolio risk, global) over an observation-only data packet."),
+];
+
+MODULES.push(...FIXED_INCOME_DESKS);
 
 export const MODULE_MAP: Record<string, ModuleInfo> = Object.fromEntries(MODULES.map((x) => [x.id, x]));
 

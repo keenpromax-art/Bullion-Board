@@ -253,6 +253,19 @@ const CURATED: Record<string, FunctionTask[]> = {
     t("cards", "STRATEGY CARDS", "Strike / DTE / risk"),
     t("chart", "PAYOFF CHART", "P&L diagram"),
   ],
+  // Fixed Income division — tasks mirror the sections each desk actually renders.
+  "120": [t("board", "RATES BOARD", "India + global published series"), t("tape", "DEBT TAPE", "NSE corporate / G-Sec rows"), t("limits", "COVERAGE LIMITS", "Access + licensing notes"), t("sources", "PROVENANCE", "Observation + retrieval stamps")],
+  "121": [t("par", "PAR PILLARS", "Observed / derived pillars"), t("zero", "ZERO CURVE", "Bootstrapped discount factors"), t("fwd", "FORWARDS", "1Y1Y / 5Y5Y"), t("slope", "2S10S SLOPE", "Curve direction"), t("history", "YIELD HISTORY", "FRED daily series")],
+  "122": [t("gsec", "G-SEC TAPE", "Government securities"), t("tbill", "T-BILLS", "Discount instruments"), t("sdl", "SDLs", "State development loans"), t("ytm", "YTM TABLE", "Repriced from tape")],
+  "123": [t("heat", "BOND HEATMAP", "YTM across the tape"), t("rating", "RATING BUCKETS", "Tape credit ratings"), t("spread", "SPREAD BOARD", "Vs India 10Y"), t("oas", "IG / HY OAS", "FRED credit history")],
+  "124": [t("groups", "RATING GROUPS", "Median yield by bucket"), t("spread", "SPREAD BY RATING", "Credit spread to G-Sec"), t("ecl", "ECL CALCULATOR", "User PD / LGD / EAD")],
+  "125": [t("inputs", "BOND INPUTS", "Coupon / dates / price"), t("price", "PRICE + YTM", "Exact cash-flow model"), t("risk", "DURATION + DV01", "Convexity / risk"), t("flows", "CASH FLOWS", "Coupon + redemption"), t("tape", "ISIN LOOKUP", "NSE tape price")],
+  "126": [t("fwd", "FORWARD RATES", "Implied forwards"), t("swap", "FAIR SWAP", "Par swap from curve"), t("fra", "FRA RATES", "Forward agreements"), t("sofr", "SOFR ANCHOR", "FRBNY reference rate")],
+  "127": [t("calendar", "AUCTION CALENDAR", "RBI notice events"), t("results", "AUCTION RESULTS", "Official result releases"), t("operations", "LAF OPERATIONS", "Repo / reverse repo"), t("source", "SOURCE DOC", "Open RBI release")],
+  "128": [t("call", "CALL RATE", "FRED monthly India"), t("tbill", "T-BILL TAPE", "Short-end NSE"), t("sofr", "SOFR / EFFR", "FRBNY overnight"), t("history", "RATE HISTORY", "Published series")],
+  "129": [t("holdings", "HOLDINGS", "User-entered positions"), t("risk", "DURATION + DV01", "MV-weighted risk"), t("stress", "STRESS P&L", "Exact repricing"), t("ecl", "ECL", "User PD / LGD"), t("var", "VaR", "User yield vol")],
+  "130": [t("board", "GLOBAL BOARD", "US / EU / UK / JP"), t("curve", "UST CURVE", "Official par yields"), t("fx", "ECB FX", "Euro reference rates"), t("rfr", "REFERENCE RATES", "SOFR / EFFR / TGCR")],
+  "131": [t("packet", "OBSERVATION PACKET", "Sources + timestamps"), t("rates", "RATES ANALYST", "Curve specialist"), t("valuation", "VALUATION ANALYST", "Pricing specialist"), t("credit", "CREDIT ANALYST", "Spread / rating specialist"), t("auctions", "AUCTIONS ANALYST", "Official events only"), t("risk", "RISK ANALYST", "Portfolio specialist"), t("global", "GLOBAL ANALYST", "Cross-market specialist")],
 };
 
 function splitDescription(desc: string): string[] {
