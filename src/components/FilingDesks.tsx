@@ -23,7 +23,7 @@ import { funcCode } from "@/lib/terminal";
 import { store } from "@/lib/store";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { HBars, LineChart } from "@/components/charts";
-import { downloadCSV } from "@/components/ModuleDesks";
+import { ExportButton } from "@/components/ExportKit";
 
 const ID = "117";
 
@@ -431,13 +431,6 @@ function StatementPanel({
     return <>{money(v, unit)}</>;
   };
 
-  const exportCsv = (bk: BlockKey) => {
-    const blk = set[bk];
-    const head = ["LINE", "XBRL TAG", ...set.periods.map((p) => p.end)];
-    const rows = blk.lines.map((l) => [l.label, l.tag ?? "—", ...l.values.map((v) => (v === null ? "" : String(v)))]);
-    downloadCSV(`filings_${set.region}_${bk}_${basis}.csv`, head, rows);
-  };
-
   return (
     <>
       {BLOCKS.filter((b) => !only || b.k === only).map(({ k, label }) => {
@@ -451,9 +444,10 @@ function StatementPanel({
             <div className="toolbar" style={{ marginBottom: 8 }}>
               <Coverage cov={cov} />
               <span style={{ flex: 1 }} />
-              <button className="ghost" onClick={() => exportCsv(k)}>
-                ⤓ CSV
-              </button>
+              <ExportButton desk="117" name={`${set.entity} ${label} ${basis === "A" ? "annual" : "quarterly"}`} build={() => ({
+                head: ["LINE", "XBRL TAG", ...set.periods.map((p) => p.end)],
+                rows: blk.lines.map((l) => [l.label, l.tag, ...l.values]),
+              })} />
             </div>
             {!blk.lines.length ? (
               <p className="muted">NOTHING TAGGED IN THIS BLOCK BY {set.taxonomy.toUpperCase()}.</p>

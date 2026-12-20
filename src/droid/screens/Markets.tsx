@@ -1,12 +1,13 @@
 "use client";
 
 // MARKET PULSE (spec §S2) — indices, breadth, movers, sector heat (Nifty-50
-// proxy), commodities/FX. FII/DII has no feed yet → honest "—" caveat.
+// proxy), foreign-investor and fund flows, commodities/FX.
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { HBars } from "@/components/charts";
+import type { CashFlows } from "@/lib/flows";
 import { sectorOf, SECTORS } from "@/lib/sectors";
 import { droidStore } from "../lib/droidStore";
 import { useApi } from "../lib/quotes";
@@ -14,6 +15,7 @@ import type { BreadthRow, MarketRow } from "../lib/types";
 import { chg, dir, num } from "../lib/format";
 import { ErrorState, H, Note, Pills, Skeleton, EmptyState } from "../ui/Pills";
 import { ListRow, Verdict } from "../ui/Cards";
+import Tiles, { ASSET_TILES } from "../ui/Tiles";
 
 interface BreadthResp {
   adv: number;
@@ -28,6 +30,8 @@ interface BreadthResp {
   gaps: BreadthRow[];
 }
 
+const crore = (v: number) => `${v < 0 ? "-" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")} CR`;
+
 const MOVER_TABS = [
   { id: "gainers", label: "GAINERS" },
   { id: "losers", label: "LOSERS" },
@@ -38,9 +42,11 @@ export default function Markets() {
   const router = useRouter();
   const market = useApi<{ rows: MarketRow[] }>("/api/market");
   const breadth = useApi<BreadthResp>("/api/breadth");
+  const flows = useApi<CashFlows>("/api/flows/cash");
   const [tab, setTab] = useState("gainers");
 
   const rows = market.data?.rows ?? [];
+  const fpi = flows.data?.fpi.at(-1), fund = flows.data?.mf;
   const indices = rows.filter((r) => r.sym.startsWith("^"));
   const commodities = rows.filter((r) => ["GC=F", "SI=F", "CL=F", "NG=F", "USDINR=X"].includes(r.sym));
   const globals = rows.filter((r) => ["^GSPC", "^FTSE", "^N225", "BTC-USD", "ETH-USD"].includes(r.sym));
@@ -135,16 +141,24 @@ export default function Markets() {
               <span className="dx-mv">{num(breadth.data.gaps?.length ?? 0, 0)}</span>
             </div>
             <div className="dx-metric">
-              <span className="dx-ml">FII / DII FLOW</span>
-              <span className="dx-mv dx-faint">—</span>
+              <span className="dx-ml">FOREIGN INVESTORS, SHARES{fpi ? ` · ${fpi.date}` : ""}</span>
+              <span className={`dx-mv ${fpi ? dir(fpi.equity) : "dx-faint"}`}>{fpi ? crore(fpi.equity) : "—"}</span>
+            </div>
+            <div className="dx-metric">
+              <span className="dx-ml">MUTUAL FUNDS, SHARES{fund ? ` · ${fund.date}` : ""}</span>
+              <span className={`dx-mv ${fund ? dir(fund.equity) : "dx-faint"}`}>{fund ? crore(fund.equity) : "—"}</span>
             </div>
           </div>
           <div className="dx-note">
-            FII/DII TAPE OFF — NO FLOW FEED WIRED YET, SO NO NUMBER IS SHOWN.
+            {flows.error ? "FLOW TAPE OFF. " : ""}FLOWS ARE NET ₹ CR FROM NSDL AND SEBI; SEBI CAN RUN DAYS BEHIND. NO FREE FEED GIVES
+            ALL-DII CASH. <Link href="/d/140">FLOWS DESK →</Link>{" "}
             SCANNED {breadth.data.count}/{breadth.data.universe} OF THE NIFTY-50 PROXY.
           </div>
         </div>
       ) : null}
+
+      <H>OTHER MARKETS</H>
+      <Tiles items={ASSET_TILES} />
 
       <H>MOVERS</H>
       <Pills items={MOVER_TABS} value={tab} onChange={setTab} ariaLabel="Mover filter" />

@@ -6,6 +6,7 @@ import { MODULES, MODULE_MAP, MERGED_IDS } from "../modules";
 import { CODE_TO_ID, FUNC_CODES, funcCode, parseCommand as baseParse } from "../terminal";
 import { PSEUDO_DESKS } from "./functionKeyMap";
 import { normalizeTicker } from "../utils";
+import { asLinkGroup, type LinkGroup } from "./workspaceStore";
 
 export type SpecialCommand = "MENU" | "CANCEL" | "HELP" | null;
 
@@ -24,6 +25,7 @@ export interface TerminalCommand {
   openNew: boolean;
   unknown: string | null;
   special: SpecialCommand;
+  group: LinkGroup | 0 | null; // G1–G4 joins/targets a linked group, G0 unlinks
 }
 
 // Pseudo codes that resolve without a registry mnemonic (like BBG's
@@ -50,16 +52,20 @@ const SPECIAL_WORDS: Record<string, Exclude<SpecialCommand, null>> = {
 // Plain Enter reuses focused panel. Shift+Enter OR a trailing NEW token
 // opens a new panel. Documented in the command-line HELP overlay.
 export function parseTerminalCommand(raw: string, shiftNew = false): TerminalCommand {
-  const upper = raw.toUpperCase();
-  const tokens = upper.split(/[\s,;]+/).filter(Boolean);
+  // Link-group tokens (G0–G4) are lifted out first so they can sit anywhere:
+  // "TCS G1", "G1 TCS CH" and "CH G2 NEW" all parse.
+  const all = raw.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+  const groupTok = all.find((t) => /^G[0-4]$/.test(t));
+  const group = groupTok ? (groupTok === "G0" ? 0 : asLinkGroup(Number(groupTok[1]))) : null;
+  const tokens = all.filter((t) => !/^G[0-4]$/.test(t));
   const openNew = shiftNew || tokens[tokens.length - 1] === "NEW";
   const stripped = openNew && tokens[tokens.length - 1] === "NEW"
     ? tokens.slice(0, -1).join(" ")
-    : raw;
+    : tokens.join(" ");
   const head = (stripped.toUpperCase().split(/[\s,;]+/).filter(Boolean)[0] ?? "");
   const special: SpecialCommand = SPECIAL_WORDS[head] ?? null;
   if (special) {
-    return { raw, ticker: null, funcId: null, openNew, unknown: null, special };
+    return { raw, ticker: null, funcId: null, openNew, unknown: null, special, group };
   }
   const p = baseParse(stripped);
   let { ticker, funcId, unknown } = p;
@@ -71,7 +77,7 @@ export function parseTerminalCommand(raw: string, shiftNew = false): TerminalCom
       unknown = null;
     }
   }
-  return { raw, ticker, funcId, openNew, unknown, special };
+  return { raw, ticker, funcId, openNew, unknown, special, group };
 }
 
 export function resolveFuncId(input: string): string | null {
@@ -171,6 +177,60 @@ export function suggestSymbols(query: string, universe: string[], limit = 6): st
 
 export function normalizeSymbolInput(tok: string): string {
   return normalizeTicker(tok.toUpperCase());
+}
+
+// ---- saved commands. "A > B > C" runs several commands in order, and a
+// saved name runs whatever was stored under it.
+const SAVED_KEY = "bb.workspace.chains.v1";
+export const MAX_STEPS = 8;
+export interface SavedCommand { name: string; cmd: string }
+
+export function splitChain(raw: string): string[] {
+  return raw.split(">").map((s) => s.trim()).filter(Boolean);
+}
+
+export function loadSaved(): SavedCommand[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const a = JSON.parse(window.localStorage.getItem(SAVED_KEY) ?? "[]");
+    return Array.isArray(a) ? a.filter((x) => typeof x?.name === "string" && typeof x?.cmd === "string").slice(0, 40) : [];
+  } catch {
+    return [];
+  }
+}
+
+function storeSaved(list: SavedCommand[]): boolean {
+  try { window.localStorage.setItem(SAVED_KEY, JSON.stringify(list)); return true; } catch { return false; }
+}
+
+/** Null when every step can run, else the step that cannot. */
+export function badStep(steps: string[]): string | null {
+  return steps.find((s) => { const p = parseTerminalCommand(s); return p.special === "HELP" || (!p.special && !p.ticker && !p.funcId && p.group === null); }) ?? null;
+}
+
+/**
+ * SAVE NAME stores the last command, SAVE NAME = A > B stores that one,
+ * DEL NAME removes it. Returns null when the line is neither.
+ */
+export function savedCommandEdit(raw: string, lastCmd: string | undefined, list: SavedCommand[]): { list: SavedCommand[]; msg: string; ok: boolean } | null {
+  const del = /^DEL\s+(\S+)$/i.exec(raw.trim());
+  if (del) {
+    const name = del[1].toUpperCase();
+    if (!list.some((x) => x.name === name)) return { list, msg: `NO SAVED COMMAND ${name}`, ok: false };
+    const next = list.filter((x) => x.name !== name);
+    return storeSaved(next) ? { list: next, msg: `DELETED ${name}`, ok: true } : { list, msg: "STORAGE IS BLOCKED", ok: false };
+  }
+  const m = /^SAVE\s+([A-Z][A-Z0-9-]{1,15})(?:\s*=\s*(.+))?$/i.exec(raw.trim());
+  if (!m) return /^(SAVE|DEL)(\s|$)/i.test(raw.trim()) ? { list, msg: "TRY: SAVE MORNING = OPEN > WIRE NEW", ok: false } : null;
+  const name = m[1].toUpperCase(), cmd = (m[2] ?? lastCmd ?? "").trim().toUpperCase();
+  if (resolveFuncId(name) || SPECIAL_WORDS[name] || name === "NEW" || name === "SAVE" || name === "DEL" || normalizeTicker(name) !== name) return { list, msg: `${name} IS ALREADY A FUNCTION OR TICKER`, ok: false };
+  const steps = splitChain(cmd);
+  if (!steps.length) return { list, msg: "RUN A COMMAND FIRST, THEN SAVE IT", ok: false };
+  if (steps.length > MAX_STEPS) return { list, msg: `AT MOST ${MAX_STEPS} STEPS`, ok: false };
+  const bad = badStep(steps);
+  if (bad) return { list, msg: `STEP NOT UNDERSTOOD: ${bad}`, ok: false };
+  const next = [{ name, cmd }, ...list.filter((x) => x.name !== name)].slice(0, 40);
+  return storeSaved(next) ? { list: next, msg: `SAVED ${name}`, ok: true } : { list, msg: "STORAGE IS BLOCKED", ok: false };
 }
 
 // ---- command history (in-memory + localStorage, capped at 50) ----

@@ -566,6 +566,8 @@ button.ghost.fav-mark.active {
 .term-icon.fav { color: var(--faint); }
 .term-icon.fav:hover { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); }
 .term-icon.fav.active { color: var(--amber); }
+.term-icon.link { color: var(--faint); font-size: 10px; }
+.term-icon.link.active { color: var(--amber); border: 1px solid var(--amber); font-weight: 700; height: 18px; }
 .task-banner {
   display: flex; gap: 8px; align-items: center; margin-top: 10px; padding: 7px 10px;
   background: color-mix(in srgb, var(--amber) 9%, transparent); border: 1px solid var(--amber-line);
@@ -645,7 +647,7 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 13px; }
 @container panel (max-width: 460px) {
   .top-cols { grid-template-columns: minmax(0, 1fr); }
   .top-rail { border-left: none !important; border-top: 1px solid var(--grid); }
-  .top-row { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .top-row { grid-template-columns: 26px minmax(0, 1fr) auto 8px; }
 }
 .top-main { padding: 10px 14px 14px 14px; min-width: 0; min-height: 0; overflow: auto; }
 .top-sec { color: var(--amber); font-size: 13px; font-weight: 600; margin: 0 0 8px 0; }
@@ -659,7 +661,7 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 13px; }
    headline the `minmax(0,1fr)` track and cap the metadata with max-width, so
    the text that carries the story is the text that survives. */
 .top-row {
-  display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto;
+  display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto 8px;
   gap: 8px; align-items: baseline; padding: 3.5px 0; font-size: 13px;
 }
 .top-row:hover { background: color-mix(in srgb, var(--amber) 6%, transparent); }
@@ -1144,7 +1146,19 @@ button.tape-item:focus-visible { outline: 1px solid var(--amber); outline-offset
 .term-menu button { background: none; border: none; text-align: left; color: var(--text); font-family: var(--mono); font-size: 12px; padding: 10px 12px; cursor: pointer; }
 .term-menu button:hover { background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--sec); }
 .term-menu button.danger:hover { color: var(--red); }
+.term-menu-row { display: flex; align-items: center; gap: 2px; padding: 0 12px; font-size: 12px; color: var(--text); }
+.term-menu-row span { flex: 1; white-space: nowrap; }
+.term-menu-row button { padding: 10px 7px; }
+.term-menu-row button.on { color: var(--amber); font-weight: 700; }
 .term-menu button:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+/* export kit (XPRT): format buttons beside a table, scan menu in headers */
+.xprt { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.xprt button.ghost { padding: 5px 9px; font-size: 11px; }
+.xprt-anchor { position: relative; display: inline-flex; align-items: center; }
+.xprt-menu { max-height: 60vh; overflow: auto; width: max-content; max-width: min(460px, 92vw); z-index: 60; }
+.xprt-menu .term-menu-row span { overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; font-size: 11px; }
+.xprt-toast { position: absolute; top: 100%; right: 0; z-index: 61; white-space: nowrap; font-size: 11px; color: var(--amber); background: var(--panel); border: 1px solid var(--grid); border-radius: 3px; padding: 4px 8px; }
+button.ghost.cmd-export { padding: 4px 8px; font-size: 11px; }
 .term-expose { position: absolute; top: 34px; left: 10px; z-index: 5; font-size: 34px; font-weight: 700; color: var(--overlay-fg); background: var(--overlay); border: 1px solid var(--amber-line-hard); border-radius: 3px; padding: 0 12px; pointer-events: none; }
 .term-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; container-type: inline-size; container-name: panel; }
 .term-panel-body:has(.nexus-fill), .term-panel-body:has(.frame-fill) { padding: 0; overflow: hidden; }
@@ -1502,3 +1516,25 @@ button.tape-item:focus-visible { outline: 1px solid var(--amber); outline-offset
 @container panel (max-width: 600px) {
   .term-panel-body .fil-cov, .desk-fill .fil-cov { min-width: 0; }
 }
+
+/* Tearsheet (134). Printing copies the sheet into .print-root, outside any
+   panel, so a workspace prints one page and not the whole grid. */
+.ts-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+.ts-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 24px; }
+.print-root { display: none; }
+@media print {
+  @page { size: A4; margin: 12mm; }
+  html, body { background: #fff; }
+  body.printing > *:not(.print-root) { display: none !important; }
+  body.printing > .print-root {
+    display: block;
+    --bg: #fff; --panel: #fff; --panel-2: #fff; --track: #e8e8e8; --grid: #bbb;
+    --text: #111; --sub: #444; --faint: #555; --amber: #8a4b00; --sec: #111; --green: #0a6b2d; --red: #a61b1b;
+    color: #111;
+  }
+  .print-root .panel { border: 0; padding: 0; background: #fff; }
+  .print-root .ts-cols { grid-template-columns: 1fr 1fr; }
+}
+/* sortable column heads (SCRN, MON): look like the head, act like a button */
+.th-sort { background: none; border: none; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; box-shadow: none; }
+.th-sort:hover { color: var(--amber); background: none; transform: none; box-shadow: none; }

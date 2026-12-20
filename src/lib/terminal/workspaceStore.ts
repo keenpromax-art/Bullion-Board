@@ -8,6 +8,37 @@ export interface PanelSpec {
   symbol: string; // ticker or "" for symbol-less desks
   task?: string | null;
   zoomMode?: "fit" | "full"; // fit = scale-to-fit, no scroll (default); full = 1:1 with scroll
+  group?: LinkGroup | null; // linked-panel group: one security shared by every member
+}
+
+// ---- Linked panels. Panels in the same numbered group share one security:
+// changing it in any member (header editor, desk click-through, command line)
+// moves them all. Scope is the active desktop, so two desktops can each run
+// their own group 1.
+export type LinkGroup = 1 | 2 | 3 | 4;
+export const LINK_GROUPS: LinkGroup[] = [1, 2, 3, 4];
+
+export function asLinkGroup(v: unknown): LinkGroup | null {
+  return v === 1 || v === 2 || v === 3 || v === 4 ? v : null;
+}
+
+/** Replace one panel and, when it is linked and its security changed, carry the group with it. */
+export function replacePanel(panels: PanelSpec[], id: string, next: PanelSpec): PanelSpec[] {
+  const group = asLinkGroup(next.group);
+  const out = panels.map((p) => (p.id === id ? next : p));
+  return group && next.symbol ? moveGroup(out, group, next.symbol) : out;
+}
+
+/** Point every member of a group at a security. Returns the same array when the group is empty. */
+export function moveGroup(panels: PanelSpec[], group: LinkGroup, symbol: string): PanelSpec[] {
+  if (!panels.some((p) => p.group === group)) return panels;
+  return panels.map((p) => (p.group === group && p.symbol !== symbol ? { ...p, symbol, task: null } : p));
+}
+
+/** Join (or leave, with null) a group. A joiner adopts the security the group already shows. */
+export function joinGroup(panels: PanelSpec[], id: string, group: LinkGroup | null): PanelSpec[] {
+  const lead = group ? panels.find((p) => p.group === group && p.id !== id) : undefined;
+  return panels.map((p) => (p.id === id ? { ...p, group, symbol: lead?.symbol || p.symbol } : p));
 }
 
 export interface SavedWorkspace {
@@ -80,6 +111,22 @@ export function defaultPanels(): PanelSpec[] {
     { id: `p${now}c`, funcId: "1", symbol: "RELIANCE.NS", task: null },
     { id: `p${now}d`, funcId: "47", symbol: "", task: null },
   ];
+}
+
+/** Ready-made layouts. `G` panels share one security, taken from the focus. */
+export const TEMPLATES: Array<{ name: string; note: string; layout: TilingPreset; panels: Array<{ funcId: string; group?: LinkGroup; blank?: boolean }> }> = [
+  { name: "MARKET OPEN", note: "OPENING, BOARD, WIRE, CALENDAR", layout: "4-up", panels: [{ funcId: "109", blank: true }, { funcId: "53", blank: true }, { funcId: "47", blank: true }, { funcId: "133", blank: true }] },
+  { name: "ONE COMPANY", note: "PROFILE, TECHNICALS, STATEMENTS, OPTIONS, ALL LINKED", layout: "4-up", panels: [{ funcId: "17", group: 1 }, { funcId: "1", group: 1 }, { funcId: "12", group: 1 }, { funcId: "110", group: 1 }] },
+  { name: "MY MONEY", note: "PORTFOLIO, RISK, MONITOR, ALERTS", layout: "4-up", panels: [{ funcId: "101", blank: true }, { funcId: "136", blank: true }, { funcId: "137", blank: true }, { funcId: "102" }] },
+  { name: "FIND AND CHECK", note: "SCREENER BESIDE A COMPANY PAGE", layout: "2-up-v", panels: [{ funcId: "135", blank: true }, { funcId: "17" }] },
+  { name: "FIXED INCOME", note: "OVERVIEW, CURVE, AUCTIONS, BOND PORTFOLIO", layout: "4-up", panels: [{ funcId: "120", blank: true }, { funcId: "121", blank: true }, { funcId: "127", blank: true }, { funcId: "129", blank: true }] },
+];
+
+export function fromTemplate(name: string, symbol: string): ActiveState | null {
+  const t = TEMPLATES.find((x) => x.name === name);
+  if (!t) return null;
+  const panels = t.panels.map((p): PanelSpec => ({ id: uid(), funcId: p.funcId, symbol: p.blank ? "" : symbol, task: null, group: p.group ?? null }));
+  return { panels, layout: t.layout, focusedId: panels[0].id, workspaceName: t.name, dirty: false };
 }
 
 export interface ActiveState {
@@ -166,7 +213,7 @@ function normalizeDesktop(raw: Partial<ActiveState> | null | undefined): ActiveS
   if (!raw || !Array.isArray(raw.panels) || raw.panels.length === 0) return null;
   const panels = capPanels(raw.panels.filter(
     (p): p is PanelSpec => !!p && typeof p.funcId === "string" && typeof p.symbol === "string"
-  ));
+  ).map((p) => (p.group === undefined ? p : { ...p, group: asLinkGroup(p.group) })));
   if (panels.length === 0) return null;
   const focusedId = panels.some((p) => p.id === raw.focusedId) ? (raw.focusedId as string) : panels[0].id;
   const layout = raw.layout === "1-up" || raw.layout === "2-up-h" || raw.layout === "2-up-v" || raw.layout === "4-up" || raw.layout === "3-up-r" || raw.layout === "3-up-l"
@@ -301,6 +348,7 @@ export function importWorkspace(json: string): ActiveState | null {
         funcId: p.funcId,
         symbol: typeof p.symbol === "string" ? p.symbol : "",
         task: typeof p.task === "string" ? p.task : null,
+        group: asLinkGroup(p.group),
       }))
     );
     if (!panels.length) return null;

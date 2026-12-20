@@ -1,6 +1,8 @@
 // NSE session helper — TypeScript port of NseCore's cookie dance,
 // rate limiter, and 401-refresh logic. Server-side only.
 
+import { inflateRawSync } from "zlib";
+
 const NSE_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36";
 
@@ -75,4 +77,16 @@ export function nseArchiveHeaders(): Record<string, string> {
     origin: "https://www.nseindia.com",
     accept: "*/*",
   };
+}
+
+/** One day's official price file, or null when NSE has none (a holiday, or not out yet). */
+export async function nseBhavcopy(segment: "CM" | "FO", date: string): Promise<string | null> {
+  const url = `https://nsearchives.nseindia.com/content/${segment.toLowerCase()}/BhavCopy_NSE_${segment}_0_0_0_${date.replace(/-/g, "")}_F_0000.csv.zip`;
+  const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", ...nseArchiveHeaders() }, signal: AbortSignal.timeout(30_000), cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`NSE ARCHIVE ANSWERED ${r.status}`);
+  const b = Buffer.from(await r.arrayBuffer());
+  if (b.length < 30 || b.readUInt32LE(0) !== 0x04034b50) throw new Error("NSE SENT SOMETHING OTHER THAN A ZIP FILE");
+  const size = b.readUInt32LE(18), from = 30 + b.readUInt16LE(26) + b.readUInt16LE(28);
+  return inflateRawSync(size ? b.subarray(from, from + size) : b.subarray(from)).toString("utf8");
 }

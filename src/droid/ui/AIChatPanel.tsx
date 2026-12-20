@@ -183,13 +183,15 @@ export default function AIChatPanel({
 
   return (
     <div>
-      <div className="dx-inline" style={{ marginBottom: 10 }}>
-        <span className="dx-badge dx-fnc">CONTEXT: {context}</span>
-        <span className="dx-spacer" />
-        <button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 10 }} onClick={() => { setMsgs([]); persist([]); }}>
-          NEW CHAT
-        </button>
-      </div>
+      <details className="dx-context">
+        <summary>WHAT THE AI CAN SEE ▾</summary>
+        {context}
+      </details>
+      {msgs.length > 0 && (
+        <div className="dx-toolbar">
+          <button className="dx-btn dx-ghost" onClick={() => { setMsgs([]); persist([]); }}>NEW CHAT</button>
+        </div>
+      )}
 
       {msgs.length === 0 && !busy ? (
         <div className="dx-card">
@@ -220,7 +222,7 @@ export default function AIChatPanel({
       {busy ? <Skeleton rows={1} height={44} /> : null}
       {err ? <ErrorState what="AI" detail={err} retry={() => send(input || "CONTINUE")} /> : null}
 
-      <div className="dx-inline" style={{ position: "sticky", bottom: 0, background: "var(--dx-bg)", paddingTop: 8 }}>
+      <div className="dx-inline dx-composer">
         <div className="dx-searchbar" style={{ flex: 1 }}>
           <span className="dx-amber">›</span>
           <input

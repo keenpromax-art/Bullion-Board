@@ -218,14 +218,12 @@ function quoteFromChartMeta(symbol: string, meta: any, prevClose: number | null)
   const price = typeof meta.regularMarketPrice === "number" ? meta.regularMarketPrice : 0;
   // `regularMarketChange` is not in meta, but the previous close is, and the
   // chart's own bars give the settled close when it is not.
+  const metaPct: number | null = typeof meta.regularMarketChangePercent === "number" ? meta.regularMarketChangePercent : null;
   const change =
-    prevClose !== null && prevClose > 0 ? price - prevClose : (meta.fulldayChange ?? 0);
-  const pct =
-    typeof meta.regularMarketChangePercent === "number"
-      ? meta.regularMarketChangePercent
-      : prevClose && prevClose > 0
-        ? (change / prevClose) * 100
-        : 0;
+    metaPct !== null && metaPct > -100
+      ? price - price / (1 + metaPct / 100)
+      : prevClose !== null && prevClose > 0 ? price - prevClose : (meta.fulldayChange ?? 0);
+  const pct = metaPct ?? (prevClose && prevClose > 0 ? (change / prevClose) * 100 : 0);
   return {
     symbol: meta.symbol ?? symbol,
     shortName: meta.shortName ?? meta.longName ?? symbol,
@@ -273,7 +271,9 @@ export async function fetchQuote(symbol: string): Promise<Quote> {
     const closes: number[] = (result?.indicators?.quote?.[0]?.close ?? []).filter(
       (v: unknown): v is number => typeof v === "number"
     );
-    const prevClose = meta.chartPreviousClose ?? (closes.length > 1 ? closes[closes.length - 2] : null);
+    // `chartPreviousClose` is the close before the chart's first bar. On this
+    // 1Y request that is a year ago, so the day change comes from the bars.
+    const prevClose = closes.length > 1 ? closes[closes.length - 2] : (meta.chartPreviousClose ?? null);
     const q = quoteFromChartMeta(symbol, meta, prevClose);
     quoteCache.set(symbol, { ts: Date.now(), data: q });
     return q;
@@ -368,6 +368,8 @@ export function barsToVolumes(bars: OHLCBar[]): number[] {
 export interface YFTable {
   periods: string[];
   rows: Array<{ label: string; values: (number | null)[]; raw: string[] }>;
+  /** Reporting currency. Not always the listing's: INFY.NS comes back in USD. */
+  currency?: string | null;
 }
 
 const STMT_CACHE = new Map<string, { ts: number; data: YFTable }>();
@@ -436,15 +438,17 @@ function timeseriesToTable(raw: any[], timescale: "annual" | "quarterly", ordere
   const locale = localeForTicker(symbol);
   const divisor = indian ? 1e7 : 1e6; // ₹ Cr vs global millions
   const dateMap = new Map<string, Map<string, number | null>>();
+  let currency: string | null = null;
   for (const entry of raw) {
     const dataKey = Object.keys(entry).find((k) => k !== "meta" && k !== "timestamp");
     if (!dataKey) continue;
     const key = dataKey.replace(new RegExp(`^${timescale}`), "");
-    const arr = entry[dataKey] as Array<{ asOfDate?: string; reportedValue?: { raw?: number } }>;
+    const arr = entry[dataKey] as Array<{ asOfDate?: string; currencyCode?: string; reportedValue?: { raw?: number } }>;
     if (!Array.isArray(arr)) continue;
     for (const pt of arr) {
       const asOf = typeof pt?.asOfDate === "string" ? pt.asOfDate.slice(0, 10) : null;
       if (!asOf) continue;
+      if (pt.currencyCode && !noScale(key)) currency = pt.currencyCode;
       if (!dateMap.has(asOf)) dateMap.set(asOf, new Map());
       const v = pt?.reportedValue?.raw;
       dateMap.get(asOf)!.set(key, typeof v === "number" && isFinite(v) ? v : null);
@@ -476,7 +480,7 @@ function timeseriesToTable(raw: any[], timescale: "annual" | "quarterly", ordere
       raw: vals.map((v) => (v === null ? "—" : v.toLocaleString(locale))),
     });
   }
-  return { periods, rows };
+  return { periods, rows, currency };
 }
 
 export async function fetchYahooTable(

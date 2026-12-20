@@ -12,7 +12,7 @@ No Bloomberg trademarks, logo, or wordmark anywhere in code, copy, or UI.
 
 ## Architecture (where things live)
 
-- `src/lib/modules.ts` — module registry (`MODULE_MAP`, ids 1–116). Start here.
+- `src/lib/modules.ts` — module registry (`MODULE_MAP`, ids 1–141). Start here.
 - Desks: dedicated components in `src/components/*Desks.tsx`, wired twice —
   `src/app/module/[id]/page.tsx` (deep-link pages) and
   `src/components/terminal/DeskRenderer.tsx` (workspace panels). Both surfaces
@@ -21,6 +21,10 @@ No Bloomberg trademarks, logo, or wordmark anywhere in code, copy, or UI.
   fed by `src/app/api/analysis/[id]/route.ts` (one endpoint backs every module).
 - Pure math lives in `src/lib/` (`indicators.ts`, `options.ts`, `risk.ts`,
   `fundamentals.ts`, …) — framework-free so pages, panels, and routes share it.
+- Boards 101 and 133–141 are dispatched once by `src/components/BoardDesks.tsx`
+  (`BOARD_IDS`), so the page and the panel share one entry.
+- `src/lib/provenance.ts` maps every route to its source and delay and every desk to
+  its routes. Add a line there with any new route or desk; exports and `SRC` read it.
 - Charts: `LineChart` / `HBars` / `Histogram` / `AreaChart` / `EquityDrawdown`
   from `src/components/charts.tsx`. Command codes: `src/lib/terminal.ts`.
 

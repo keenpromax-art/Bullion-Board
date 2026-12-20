@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MODULES, MODULE_MAP } from "@/lib/modules";
-import { parseCommand, funcCode } from "@/lib/terminal";
+import { parseCommand, funcCode, CODE_TO_ID } from "@/lib/terminal";
+import { ExportMenu } from "@/components/ExportKit";
 import { store } from "@/lib/store";
 
 export function useClock(): string {
@@ -22,6 +23,13 @@ export function useClock(): string {
     return () => clearInterval(t);
   }, []);
   return now;
+}
+
+/** Module behind the page in view: by function code, else by route. */
+function deskHere(code?: string): string {
+  if (code && CODE_TO_ID[code]) return CODE_TO_ID[code];
+  if (typeof window === "undefined") return "";
+  return MODULES.find((m) => m.route === window.location.pathname)?.id ?? "";
 }
 
 interface SecRow { symbol: string; name: string; exch: string; type: string }
@@ -192,6 +200,7 @@ export function CommandBar({
         autoComplete="off"
       />
       <button className="cmd-go" onClick={go}>GO</button>
+      <ExportMenu desk={deskHere(funcId)} title={MODULE_MAP[deskHere(funcId)]?.label ?? "Bullion Board"} root={() => document.querySelector("main")} className="ghost cmd-export" label="EXPORT" />
       <span className="cmd-feed"><span className="feed-dot" />LIVE</span>
       <span className="cmd-clock">{clock}</span>
 

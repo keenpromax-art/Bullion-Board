@@ -6,6 +6,7 @@ import { normalizeTicker } from "@/lib/utils";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
 import { AreaChart, BarChart } from "@/components/charts";
+import { ExportButton } from "@/components/ExportKit";
 
 type Tab = "HIST" | "DVD" | "SPLIT";
 type Range = "1mo" | "3mo" | "6mo" | "1y" | "3y" | "5y";
@@ -89,17 +90,6 @@ export default function EventsPage() {
     return [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   }, [ev]);
 
-  function exportCSV() {
-    const lines = ["date,open,high,low,close,volume"];
-    for (const b of hist) lines.push(`${b.date},${b.open},${b.high},${b.low},${b.close},${b.volume ?? 0}`);
-    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${symbol}-${range}-history.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-
   const up = stats ? stats.ret >= 0 : true;
 
   return (
@@ -121,7 +111,10 @@ export default function EventsPage() {
               <button key={r} className={`pill${range === r ? " active" : ""}`} style={{ fontSize: 11, padding: "4px 10px" }}
                 onClick={() => { setRange(r); run(symbol, r); }}>{r.toUpperCase()}</button>
             ))}
-            <button className="ghost" onClick={exportCSV} disabled={!hist.length}>EXPORT CSV</button>
+            <ExportButton desk="106" name={`${symbol} ${range} history`} disabled={!hist.length} build={() => ({
+              head: ["DATE", "OPEN", "HIGH", "LOW", "CLOSE", "VOLUME"],
+              rows: hist.map((b) => [b.date, b.open, b.high, b.low, b.close, b.volume]),
+            })} />
           </div>
           {loading && <p className="muted">PULLING LEDGER…</p>}
           {stats && (

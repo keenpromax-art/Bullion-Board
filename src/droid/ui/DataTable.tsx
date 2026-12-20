@@ -5,6 +5,7 @@
 // horizontal-scroll sheet.
 
 import { useState } from "react";
+import { ExportButton } from "@/components/ExportKit";
 import Sheet from "./Sheet";
 
 export default function DataTable({
@@ -13,6 +14,7 @@ export default function DataTable({
   caption,
   note,
   stacked,
+  desk = "12",
 }: {
   head: string[];
   rows: Array<Array<string | number | null>>;
@@ -20,6 +22,8 @@ export default function DataTable({
   note?: string;
   /** Optional stacked rows shown inline on phones (metric-first, §26). */
   stacked?: Array<{ label: string; value: string }>;
+  /** Module whose sources stamp the exported file. */
+  desk?: string;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -69,6 +73,9 @@ export default function DataTable({
       {note ? <div className="dx-note">{note}</div> : null}
 
       <Sheet open={open} onClose={() => setOpen(false)} title={caption ?? "TABLE"}>
+        <div style={{ marginBottom: 10 }}>
+          <ExportButton desk={desk} name={caption ?? "Table"} build={() => ({ head, rows })} />
+        </div>
         <div style={{ overflowX: "auto", touchAction: "pan-x" }}>
           <table className="dx-table" style={{ minWidth: 520 }}>
             <thead>

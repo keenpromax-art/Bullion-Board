@@ -3,7 +3,7 @@
 
 export const FI_DESKS = [
   "overview", "gsec", "curve", "corp", "valuation", "rates",
-  "credit", "portfolio", "auctions", "money", "global", "research",
+  "credit", "portfolio", "auctions", "money", "global", "research", "value",
 ] as const;
 
 export type FiDesk = (typeof FI_DESKS)[number];

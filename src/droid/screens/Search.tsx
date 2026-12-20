@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { store } from "@/lib/store";
 import { droidStore } from "../lib/droidStore";
+import { deskHref } from "../lib/categories";
 import { localSymbols, matchDesks, parseIntent, suggest } from "../lib/search";
 import type { Intent, DroidMode } from "../lib/types";
 import { useApi, useMounted } from "../lib/quotes";
@@ -71,7 +72,7 @@ export default function Search() {
       return;
     }
     if (it.kind === "desk" && it.funcId) {
-      router.push(`/d/${it.funcId}${it.symbol ? `?symbol=${encodeURIComponent(it.symbol)}` : ""}`);
+      router.push(it.symbol ? `/d/${it.funcId}?symbol=${encodeURIComponent(it.symbol)}` : deskHref(it.funcId));
       return;
     }
     if (it.kind === "compare") {
@@ -206,7 +207,7 @@ export default function Search() {
               <H>DESKS</H>
               <div className="dx-list">
                 {sugg.desks.map((d) => (
-                  <button key={d.m.id} className="dx-row" onClick={() => router.push(`/d/${d.m.id}`)}>
+                  <button key={d.m.id} className="dx-row" onClick={() => router.push(deskHref(d.m.id))}>
                     <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                       <span className="dx-sym">{d.m.label}</span>
                       <span className="dx-name">{d.m.category}{mode === "terminal" ? ` · ${d.code}` : ""}</span>
@@ -268,7 +269,7 @@ export default function Search() {
             if (k === "chart") router.push(`/s/${encodeURIComponent(s)}?tab=chart`);
             if (k === "news") router.push(`/s/${encodeURIComponent(s)}?tab=news`);
             if (k === "research") router.push(`/research/${encodeURIComponent(s)}`);
-            if (k === "chain") router.push(`/d/110?symbol=${encodeURIComponent(s)}`);
+            if (k === "chain") router.push(`/chain?symbol=${encodeURIComponent(s)}`);
             if (k === "terminal") {
               store.setTicker(s);
               router.push("/terminal");

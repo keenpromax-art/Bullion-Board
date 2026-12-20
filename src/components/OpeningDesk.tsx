@@ -22,6 +22,7 @@
 // page and the panel stay in sync. Pure math stays in @/lib/opening; fetches
 // stay in /api/opening/*.
 
+import { ExportButton } from "@/components/ExportKit";
 import {
   Fragment,
   useCallback, useEffect, useMemo, useRef, useState,
@@ -318,22 +319,6 @@ export function Cell({ lbl, val, sub, cls }: { lbl: string; val: string; sub?: s
       {sub && <div className="sub">{sub}</div>}
     </div>
   );
-}
-
-export function downloadCSV(name: string, header: string[], rows: unknown[][]) {
-  const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [header, ...rows].map((r) => r.map(esc).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 /**
@@ -1812,11 +1797,10 @@ export function BreadthBlock({ snap, search, setSearch, status, setStatus }: {
                 {s}
               </button>
             ))}
-            <button className="ghost" onClick={() => downloadCSV(
-              `opening-breadth-${m?.key ?? "nifty"}.csv`,
-              ["SYMBOL", "LAST", "CHG_PCT", "VOLUME", "VALUE_CR", "STATUS"],
-              rows.map((r: any) => [r.symbol, r.last, r.chgPct, r.volume, r.valueCr, r.status])
-            )}>↓ CSV</button>
+            <ExportButton desk="109" name={`Opening breadth ${m?.key ?? "nifty"}`} build={() => ({
+              head: ["SYMBOL", "LAST", "CHG_PCT", "VOLUME", "VALUE_CR", "STATUS"],
+              rows: rows.map((r: any) => [r.symbol, r.last, r.chgPct, r.volume, r.valueCr, r.status]),
+            })} />
           </div>
           <div className="scrollx">
             <table className="plain">

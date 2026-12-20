@@ -4,12 +4,13 @@
 // time + caveat. The AI SUMMARY is generated ON DEMAND from today's numbers
 // and cached per day (bb.droid.brief.v1). Nothing here is pre-written prose.
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { droidStore, todayKey } from "../lib/droidStore";
-import { useApi, useApiPoll, useQuotes } from "../lib/quotes";
+import { useApi, useApiPoll, useMounted, useQuotes } from "../lib/quotes";
 import type { BreadthRow, BriefCache, MarketRow } from "../lib/types";
 import { ago, chg, dir, istClock, num } from "../lib/format";
 import { Badge, ErrorState, H, Note, Skeleton, EmptyState } from "../ui/Pills";
@@ -62,11 +63,14 @@ export default function Brief() {
   const breadth = useApi<BreadthResp>("/api/breadth");
   const news = useApiPoll<NewsResp>("/api/news?feed=wire");
 
-  const lists = useMemo(() => droidStore.getLists?.() ?? [], []);
+  const router = useRouter();
+  const mounted = useMounted();
+  const lists = useMemo(() => (mounted ? droidStore.getLists() : []), [mounted]);
   const wl = useMemo(() => (lists[0]?.symbols ?? []).slice(0, 8), [lists]);
   const quotes = useQuotes(wl);
 
-  const [brief, setBrief] = useState<BriefCache | null>(() => droidStore.getBrief());
+  const [brief, setBrief] = useState<BriefCache | null>(null);
+  useEffect(() => setBrief(droidStore.getBrief()), []);
   const [gen, setGen] = useState(false);
   const [genErr, setGenErr] = useState("");
 
@@ -117,8 +121,7 @@ export default function Brief() {
 
   return (
     <div>
-      <H right={<span className="dx-faint" style={{ fontSize: 10 }}>IST {istClock()}</span>}>MORNING BRIEF</H>
-      <Note>SCROLL SECTIONS HORIZONTALLY OR TAP — EACH CARRIES ITS OWN SOURCE AND CAVEAT.</Note>
+      <Note>SWIPE SIDEWAYS FOR THE NEXT SECTION. EACH ONE NAMES ITS SOURCE.</Note>
 
       <div className="dx-rprog" style={{ marginBottom: 10 }} aria-hidden>
         <span className="dx-on" />
@@ -208,7 +211,7 @@ export default function Brief() {
                   symbol={m.symbol.replace(/\.(NS|BO)$/, "")}
                   right={num(m.price, 2)}
                   rightSub={<span className={dir(m.dayChgPct)}>{chg(m.dayChgPct)}</span>}
-                  onClick={() => (window.location.href = `/s/${encodeURIComponent(m.symbol)}`)}
+                  onClick={() => router.push(`/s/${encodeURIComponent(m.symbol)}`)}
                 />
               ))}
               {!breadth.data?.top?.length && !breadth.data?.bottom?.length ? (
@@ -223,12 +226,12 @@ export default function Brief() {
             symbol="ARMED ALERTS"
             name="TAP TO MANAGE"
             right={String((() => { try { return store.getAlerts().filter((a) => a.active).length; } catch { return 0; } })())}
-            onClick={() => (window.location.href = "/notifications")}
+            onClick={() => router.push("/notifications")}
           />
           <ListRow
             symbol="CORPORATE ACTIONS"
             name="DIVIDENDS & SPLITS (12M)"
-            onClick={() => (window.location.href = "/notifications")}
+            onClick={() => router.push("/notifications")}
           />
         </Section>
 
@@ -245,7 +248,7 @@ export default function Brief() {
                   name={q?.shortName}
                   right={q ? num(q.regularMarketPrice, 2) : "—"}
                   rightSub={<span className={dir(q?.regularMarketChangePercent)}>{q ? chg(q.regularMarketChangePercent) : "—"}</span>}
-                  onClick={() => (window.location.href = `/s/${encodeURIComponent(s)}`)}
+                  onClick={() => router.push(`/s/${encodeURIComponent(s)}`)}
                 />
               );
             })
@@ -260,7 +263,7 @@ export default function Brief() {
               <div className="dx-inline" style={{ marginBottom: 8 }}>
                 <Badge kind="fnc">GENERATED {new Date(briefToday.ts).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</Badge>
                 <span className="dx-spacer" />
-                <button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 10 }} onClick={generate} disabled={gen}>
+                <button className="dx-btn dx-ghost" onClick={generate} disabled={gen}>
                   {gen ? "WRITING…" : "REGENERATE"}
                 </button>
               </div>

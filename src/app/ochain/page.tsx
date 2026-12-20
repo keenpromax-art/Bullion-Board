@@ -5,6 +5,7 @@ import { CommandBar, StatusBar } from "@/components/TerminalChrome";
 import OpenInWorkspace from "@/components/terminal/OpenInWorkspace";
 import { LineChart, BarChart, HBars } from "@/components/charts";
 import { store } from "@/lib/store";
+import { ExportButton } from "@/components/ExportKit";
 import { blackScholes } from "@/lib/options";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import {
@@ -16,21 +17,6 @@ import {
 interface HistRow {
   time: string; value: number; score: number | null; pcr: number;
   maxPain: number; action: string;
-}
-
-function downloadCSV(name: string, header: string[], rows: unknown[][]) {
-  const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const blob = new Blob([[header, ...rows].map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 const f0 = (v: number) => v.toLocaleString("en-IN", { maximumFractionDigits: 0 });
@@ -372,11 +358,10 @@ export default function OChainPage() {
             </select>
             <span className="muted" style={{ fontSize: 12 }}>FETCHES {fetches} · {ts ? `NSE TS ${ts}` : "NO TAPE YET"}</span>
             {hist.length > 0 && (
-              <button className="ghost" onClick={() => downloadCSV(
-                `ochain-${symbol}-${expiry}.csv`,
-                ["TIME", "UNDERLYING", "SCORE", "PCR", "MAX_PAIN", "ACTION"],
-                hist.map((h) => [h.time, h.value, h.score ?? "", h.pcr, h.maxPain, h.action])
-              )}>↓ HISTORY CSV</button>
+              <ExportButton desk="110" name={`Option chain history ${symbol} ${expiry}`} build={() => ({
+                head: ["TIME", "UNDERLYING", "SCORE", "PCR", "MAX_PAIN", "ACTION"],
+                rows: hist.map((h) => [h.time, h.value, h.score, h.pcr, h.maxPain, h.action]),
+              })} />
             )}
           </div>
           {err && <p className="neg" style={{ marginTop: 8 }}>ERR: {err} — NSE often blocks datacenter IPs. LOCAL RUNS WORK BEST. <button className="ghost" onClick={fetchChain}>RETRY</button></p>}

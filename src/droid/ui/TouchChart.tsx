@@ -42,9 +42,24 @@ export default function TouchChart({
     pinchB: 0,
     longT: 0 as ReturnType<typeof setTimeout> | 0,
     lastTap: 0,
+    hadCross: false,
   });
 
   const len = bars.length;
+
+  // The chart lets the page scroll vertically over it. A pinch or a held
+  // crosshair is the chart's own gesture, so those stop the scroll.
+  const crossRef = useRef(false);
+  crossRef.current = cross !== null;
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const hold = (e: TouchEvent) => {
+      if ((e.touches.length > 1 || crossRef.current) && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchmove", hold, { passive: false });
+    return () => el.removeEventListener("touchmove", hold);
+  }, [len]);
 
   // default window = fit all
   useEffect(() => {
@@ -128,6 +143,7 @@ export default function TouchChart({
       g.startA = win?.a ?? 0;
       g.startB = win?.b ?? len;
       g.moved = false;
+      g.hadCross = cross !== null;
       // long-press → crosshair (560ms)
       g.longT = setTimeout(() => {
         if (gesture.current.moved) return;
@@ -192,7 +208,9 @@ export default function TouchChart({
     ptrs.current.delete(e.pointerId);
     if (ptrs.current.size < 2) g.pinchDist = 0;
 
+    if (e.type === "pointercancel") return;
     if (ptrs.current.size === 0) {
+      if (!g.moved && g.hadCross) setCross(null); // a tap puts the crosshair away
       // double-tap resets
       const now = Date.now();
       if (!g.moved && now - g.lastTap < 300) {

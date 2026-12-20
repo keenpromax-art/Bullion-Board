@@ -5,6 +5,7 @@ import { store } from "@/lib/store";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
 import { HBars } from "@/components/charts";
+import { ExportButton } from "@/components/ExportKit";
 
 const DEFAULT_SYMS = "RELIANCE.NS,HDFCBANK.NS,ICICIBANK.NS,INFY.NS,TCS.NS,SBIN.NS,ITC.NS,LT.NS";
 const PRESETS: Record<string, string> = {
@@ -17,22 +18,6 @@ const PRESETS: Record<string, string> = {
 type CorrData = { labels: string[]; matrix: (number | null)[][]; n: number };
 
 const short = (s: string) => s.replace(".NS", "");
-
-function downloadCSV(name: string, header: string[], rows: unknown[][]) {
-  const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [header, ...rows].map((r) => r.map(esc).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
 
 export default function CorrPage() {
   const [input, setInput] = useState(DEFAULT_SYMS);
@@ -137,14 +122,10 @@ export default function CorrPage() {
             <input className="box" value={input} onChange={(e) => setInput(e.target.value.toUpperCase())} placeholder="SYM1,SYM2,… (MAX 12)" style={{ flex: 2 }} spellCheck={false} autoComplete="off" />
             <button className="btn" onClick={() => setSyms(input)} disabled={loading || symCount === 0}>{loading ? "RUNNING…" : "RUN"}</button>
             {data && (
-              <button
-                className="ghost"
-                onClick={() => downloadCSV(
-                  "corr-matrix.csv",
-                  ["SEC", ...data.labels.map(short)],
-                  data.labels.map((l, i) => [short(l), ...data.matrix[i].map((v) => (v === null ? "" : v))])
-                )}
-              >↓ CSV</button>
+              <ExportButton desk="104" name="Correlation matrix" build={() => ({
+                head: ["SEC", ...data.labels.map(short)],
+                rows: data.labels.map((l, i) => [short(l), ...data.matrix[i]]),
+              })} />
             )}
             <span className="faint" style={{ fontSize: 11 }}>{symCount}/12 SEC</span>
           </div>

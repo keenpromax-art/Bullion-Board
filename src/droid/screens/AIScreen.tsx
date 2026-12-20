@@ -6,10 +6,10 @@
 
 import { useMemo } from "react";
 import { useSearchParams } from "next/navigation";
-import { useApi, useQuotes } from "../lib/quotes";
+import { useApi } from "../lib/quotes";
 import type { BreadthRow, MarketRow } from "../lib/types";
-import { chg, istStamp, num } from "../lib/format";
-import { Badge, ErrorState, H, Note, Skeleton } from "../ui/Pills";
+import { chg, istStamp } from "../lib/format";
+import { Badge, ErrorState, Note, Skeleton } from "../ui/Pills";
 import AIChatPanel from "../ui/AIChatPanel";
 
 interface BreadthResp {
@@ -30,7 +30,6 @@ export default function AIScreen() {
 
   const market = useApi<{ rows: MarketRow[] }>("/api/market");
   const breadth = useApi<BreadthResp>("/api/breadth");
-  const quotes = useQuotes(WATCH);
 
   const context = useMemo(() => {
     const rows = market.data?.rows ?? [];
@@ -53,30 +52,13 @@ export default function AIScreen() {
 
   return (
     <div>
-      <H right={<span className="dx-faint" style={{ fontSize: 10 }}>{istStamp()}</span>}>ASK BULLION DROID</H>
-
-      <div className="dx-inline" style={{ marginBottom: 10 }}>
-        <Badge kind="fnc">CONTEXT: LIVE TAPE</Badge>
-        <Badge kind="mute">NO_INVENT</Badge>
-        <span className="dx-spacer" />
-        <button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 10 }} onClick={() => { market.refresh(); breadth.refresh(); }}>
-          ⟳ TAPE
-        </button>
+      <div className="dx-toolbar">
+        <span className="dx-meta">LIVE MARKET CONTEXT{market.loading && breadth.loading ? " · LOADING" : ""}</span>
+        <button className="dx-btn dx-ghost" onClick={() => { market.refresh(); breadth.refresh(); }}>⟳ REFRESH</button>
       </div>
-
-      <div className="dx-card" style={{ marginBottom: 10 }}>
-        <div className="p-head">CONTEXT CHIP</div>
-        {market.loading && breadth.loading ? (
-          <Skeleton rows={1} height={40} />
-        ) : market.error && !market.data && breadth.error && !breadth.data ? (
-          <ErrorState what="CONTEXT TAPE" retry={() => { market.refresh(); breadth.refresh(); }} />
-        ) : (
-          <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--dx-sub)" }}>{context}</div>
-        )}
-        <div className="dx-note" style={{ marginTop: 6 }}>
-          THE CHIP IS ATTACHED TO EVERY PROMPT SO THE MODEL ANSWERS FROM TODAY&apos;S PRINTS, NOT FROM MEMORY.
-        </div>
-      </div>
+      {market.error && !market.data && breadth.error && !breadth.data ? (
+        <ErrorState what="CONTEXT TAPE" retry={() => { market.refresh(); breadth.refresh(); }} />
+      ) : null}
 
       <AIChatPanel
         context={context}
@@ -87,20 +69,7 @@ export default function AIScreen() {
         sessionTitle="AI HOME"
       />
 
-      <Note>
-        ANSWERS ARE GENERATED WITH THE `NO_INVENT` GUARDRAIL: IF A NUMBER IS NOT IN THE CONTEXT ABOVE
-        THE MODEL MUST CALL IT A GAP. NOTHING HERE IS INVESTMENT ADVICE.
-      </Note>
-
-      <div className="dx-inline">
-        <span className="dx-faint" style={{ fontSize: 10 }}>
-          NIFTY {num(quotes.data?.["^NSEI"]?.regularMarketPrice, 0)} · SENSEX {num(quotes.data?.["^BSESN"]?.regularMarketPrice, 0)} · BANK {num(quotes.data?.["^NSEBANK"]?.regularMarketPrice, 0)}
-        </span>
-        <span className="dx-spacer" />
-        <span className={`dx-faint ${breadth.data && breadth.data.adv >= breadth.data.dec ? "dx-up" : breadth.data ? "dx-down" : ""}`} style={{ fontSize: 10 }}>
-          {breadth.data ? `ADV/DEC ${breadth.data.adv}/${breadth.data.dec}` : "BREADTH —"}
-        </span>
-      </div>
+      <Note>THE AI ANSWERS ONLY FROM THE CONTEXT ABOVE AND CALLS A MISSING NUMBER A GAP. NOT INVESTMENT ADVICE.</Note>
     </div>
   );
 }

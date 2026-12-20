@@ -8,9 +8,21 @@ import { ReadNoteGate } from "@/components/DeskPlanGate";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { store } from "@/lib/store";
 import type { Note } from "@/lib/types";
-import { formatTimestamp, truncate } from "@/lib/utils";
+import { formatTimestamp, normalizeTicker, truncate } from "@/lib/utils";
+import { readAlertLog, ALERT_EVENT } from "@/lib/alertRunner";
+import { isCompany } from "@/lib/useCalendar";
+import { useDeskFetch } from "@/lib/useDeskFetch";
 
-function loadNotes(): Note[] {
+/** Every security a note is linked to, old single-ticker notes included. */
+export function noteTickers(n: Note): string[] {
+  return [...new Set((n.tickers ?? (n.ticker ? [n.ticker] : [])).map((t) => normalizeTicker(t)))];
+}
+export function parseTickers(raw: string): string[] {
+  return [...new Set(raw.split(/[\s,]+/).filter(Boolean).map((t) => normalizeTicker(t)))].slice(0, 10);
+}
+export const linkTo = (list: string[]) => ({ ticker: list[0] ?? null, tickers: list });
+
+export function loadNotes(): Note[] {
   try {
     const ns = store.getNotes();
     return Array.isArray(ns) ? ns : [];
@@ -19,7 +31,7 @@ function loadNotes(): Note[] {
   }
 }
 
-function nextId(notes: Note[]): number {
+export function nextId(notes: Note[]): number {
   return notes.length ? Math.max(...notes.map((x) => x.id)) + 1 : 1;
 }
 
@@ -32,13 +44,13 @@ function parseTags(raw: string): string[] {
   return [...seen].slice(0, 8);
 }
 
-function stamp(): string {
+export function stamp(): string {
   return new Date().toISOString();
 }
 
 export function downloadNotes(notes: Note[]): void {
   const txt = notes
-    .map((n) => `#${n.id} ${n.pinned ? "[PINNED] " : ""}${n.title}\nSEC: ${n.ticker ?? "GEN"}${n.tags.length ? ` · TAGS: ${n.tags.join(", ")}` : ""}\nCREATED: ${n.created} · MODIFIED: ${n.modified}\n\n${n.content}`)
+    .map((n) => `#${n.id} ${n.pinned ? "[PINNED] " : ""}${n.title}\nSEC: ${noteTickers(n).join(", ") || "GEN"}${n.tags.length ? ` · TAGS: ${n.tags.join(", ")}` : ""}\nCREATED: ${n.created} · MODIFIED: ${n.modified}\n\n${n.content}`)
     .join("\n\n---\n\n");
   const blob = new Blob([`RESEARCH NOTES — ${notes.length} RECORDS — EXPORTED ${stamp()}\n\n${txt}`], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
@@ -50,7 +62,7 @@ export function downloadNotes(notes: Note[]): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function sortNotes(notes: Note[]): Note[] {
+export function sortNotes(notes: Note[]): Note[] {
   return [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.modified < b.modified ? 1 : -1));
 }
 
@@ -65,6 +77,7 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
+  const [editSecs, setEditSecs] = useState("");
   const [hint, setHint] = useState("");
 
   useEffect(() => {
@@ -72,7 +85,8 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
     if (symbol) setTicker((t) => t || symbol);
     const onStore = () => setNotes(loadNotes());
     window.addEventListener("storage", onStore);
-    return () => window.removeEventListener("storage", onStore);
+    window.addEventListener("bb:notes", onStore);
+    return () => { window.removeEventListener("storage", onStore); window.removeEventListener("bb:notes", onStore); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol]);
 
@@ -87,7 +101,7 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
     const now = stamp();
     save([...notes, {
       id: nextId(notes), title: title.trim().toUpperCase() || "UNTITLED",
-      content: content.trim(), ticker: ticker.trim().toUpperCase() || null,
+      content: content.trim(), ...linkTo(parseTickers(ticker)),
       tags: parseTags(tags), pinned: false, created: now, modified: now,
     }]);
     setTitle(""); setContent(""); setTags("");
@@ -106,22 +120,23 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
   function saveEdit(n: Note) {
     if (!editText.trim()) { setHint("EDITED THESIS IS EMPTY — SAVE CANCELLED."); return; }
     setHint("");
-    save(notes.map((x) => (x.id === n.id ? { ...x, content: editText.trim(), modified: stamp() } : x)));
+    save(notes.map((x) => (x.id === n.id ? { ...x, content: editText.trim(), ...linkTo(parseTickers(editSecs)), modified: stamp() } : x)));
     setEditId(null);
   }
 
   const secs = useMemo(() => {
     const m = new Map<string, number>();
-    notes.forEach((n) => m.set(n.ticker ?? "GEN", (m.get(n.ticker ?? "GEN") ?? 0) + 1));
+    notes.forEach((n) => { const t = noteTickers(n); for (const k of t.length ? t : ["GEN"]) m.set(k, (m.get(k) ?? 0) + 1); });
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [notes]);
 
   const shown = useMemo(() => {
     const q = search.trim().toUpperCase();
     return sortNotes(notes.filter((n) => {
-      if (secFilter !== "ALL" && (n.ticker ?? "GEN") !== secFilter) return false;
+      const t = noteTickers(n);
+      if (secFilter !== "ALL" && !(t.length ? t : ["GEN"]).includes(secFilter)) return false;
       if (!q) return true;
-      return (n.title + " " + n.content + " " + (n.ticker ?? "") + " " + n.tags.join(" ")).toUpperCase().includes(q);
+      return (n.title + " " + n.content + " " + t.join(" ") + " " + n.tags.join(" ")).toUpperCase().includes(q);
     }));
   }, [notes, search, secFilter]);
 
@@ -140,7 +155,7 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
         <p className="p-head">New note{symbol ? <> · {symbol}</> : null}</p>
         <div className="grid grid-3">
           <input className="box" value={title} onChange={(e) => setTitle(e.target.value.toUpperCase())} onKeyDown={(e) => e.stopPropagation()} placeholder="TITLE…" aria-label="Note title" />
-          <input className="box" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} onKeyDown={(e) => e.stopPropagation()} placeholder="SEC (OPTIONAL)…" aria-label="Security" />
+          <input className="box" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} onKeyDown={(e) => e.stopPropagation()} placeholder="SECURITIES, COMMA (OPTIONAL)…" aria-label="Linked securities" />
           <input className="box" value={tags} onChange={(e) => setTags(e.target.value.toUpperCase())} onKeyDown={(e) => e.stopPropagation()} placeholder="TAGS, COMMA…" aria-label="Tags" />
         </div>
         <textarea
@@ -180,7 +195,7 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
                     <tr>
                       <td style={{ textAlign: "right" }} className="faint">{n.id}</td>
                       <td>{n.pinned ? "📌" : <span className="faint">—</span>}</td>
-                      <td>{n.ticker ? <a href={`/module/1?symbol=${encodeURIComponent(n.ticker)}`}><span className="sec">{n.ticker}</span></a> : <span className="faint">GEN</span>}</td>
+                      <td>{noteTickers(n).length ? noteTickers(n).map((t) => <a key={t} href={`/module/17?symbol=${encodeURIComponent(t)}`} style={{ marginRight: 6 }}><span className="sec">{t}</span></a>) : <span className="faint">GEN</span>}</td>
                       <td style={{ textAlign: "left" }}>
                         <a href="#" onClick={(e) => { e.preventDefault(); setOpenId((o) => (o === n.id ? null : n.id)); }} title={openId === n.id ? "Collapse" : "Expand thesis"}>
                           <strong>{openId === n.id ? "▾ " : "▸ "}{truncate(n.title, 44)}</strong>
@@ -199,6 +214,7 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
                           {editId === n.id ? (
                             <div>
                               <textarea className="box" value={editText} onChange={(e) => setEditText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} rows={5} style={{ width: "100%" }} aria-label="Edit thesis" />
+                              <input className="box" value={editSecs} onChange={(e) => setEditSecs(e.target.value.toUpperCase())} onKeyDown={(e) => e.stopPropagation()} placeholder="SECURITIES, COMMA" aria-label="Edit linked securities" style={{ width: "100%", marginTop: 6 }} />
                               <div className="toolbar" style={{ marginTop: 6 }}>
                                 <button className="btn" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => saveEdit(n)}>SAVE</button>
                                 <button className="ghost" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setEditId(null)}>CANCEL</button>
@@ -209,8 +225,8 @@ export function NotesDesk({ symbol }: { symbol?: string }) {
                               <p style={{ fontSize: 13, lineHeight: 1.7, whiteSpace: "pre-wrap", margin: "0 0 6px 0" }}>{n.content}</p>
                               <div className="faint" style={{ fontSize: 11 }}>
                                 CREATED {formatTimestamp(n.created)}{n.tags.length ? ` · TAGS ${n.tags.join(" · ")}` : ""}
-                                {n.ticker ? <> · <a href={`/module/1?symbol=${encodeURIComponent(n.ticker)}`}>OPEN {n.ticker} DESK →</a></> : null}
-                                {" · "}<a href="#" onClick={(e) => { e.preventDefault(); setEditText(n.content); setEditId(n.id); }}>EDIT THESIS</a>
+                                {noteTickers(n).map((t) => <span key={t}> · <a href={`/module/17?symbol=${encodeURIComponent(t)}`}>OPEN {t} →</a></span>)}
+                                {" · "}<a href="#" onClick={(e) => { e.preventDefault(); setEditText(n.content); setEditSecs(noteTickers(n).join(", ")); setEditId(n.id); }}>EDIT</a>
                               </div>
                             </div>
                           )}
@@ -246,7 +262,7 @@ export function NotesMini({ symbol }: { symbol?: string }) {
     const now = stamp();
     const next = [...notes, {
       id: nextId(notes), title: title.trim().toUpperCase() || "UNTITLED", content: text.trim(),
-      ticker: symbol ? symbol.toUpperCase() : null, tags: [], pinned: false, created: now, modified: now,
+      ...linkTo(symbol ? [symbol.toUpperCase()] : []), tags: [], pinned: false, created: now, modified: now,
     }];
     setNotes(next);
     try { store.setNotes(next); } catch { /* quota */ }
@@ -271,11 +287,85 @@ export function NotesMini({ symbol }: { symbol?: string }) {
       </div>
       {shown.map((n) => (
         <div key={n.id} className="kv">
-          <span className="muted">#{n.id} {n.pinned ? "📌 " : ""}{n.ticker ?? "GEN"} · {n.title}</span>
+          <span className="muted">#{n.id} {n.pinned ? "📌 " : ""}{noteTickers(n).join(", ") || "GEN"} · {n.title}</span>
           <strong style={{ fontSize: 12 }}>{truncate(n.content, 80)}</strong>
         </div>
       ))}
       {notes.length === 0 && <p className="muted">NO RECORDS — LOG FIRST THESIS ABOVE.</p>}
+    </div>
+  );
+}
+
+interface TimelineRow { id: string; ts: number; kind: "NOTE" | "ALERT" | "NSE FILING"; title: string; detail: string; link?: string }
+
+/** Everything recorded about one security, newest first: your notes, alerts that fired, NSE announcements. */
+export function SecurityTimeline({ symbol }: { symbol: string }) {
+  const [mine, setMine] = useState<TimelineRow[]>([]);
+  const [draft, setDraft] = useState("");
+  const [msg, setMsg] = useState("");
+  const [all, setAll] = useState(false);
+  const nse = /\.NS$/.test(symbol) && isCompany(symbol);
+  const ann = useDeskFetch<{ rows: Array<{ id: string; subject: string; text: string; link: string; ts: number }>; oldest: number | null }>(nse ? `/api/announcements?limit=60&symbols=${encodeURIComponent(symbol)}` : null);
+
+  useEffect(() => {
+    const pull = () => setMine([
+      ...loadNotes().filter((n) => noteTickers(n).includes(symbol)).map((n): TimelineRow => ({ id: `n${n.id}`, ts: Date.parse(n.created), kind: "NOTE", title: n.title, detail: n.content })),
+      ...readAlertLog().filter((a) => a.symbol === symbol).map((a): TimelineRow => ({ id: `a${a.id}`, ts: a.ts, kind: "ALERT", title: a.rule, detail: a.detail })),
+    ]);
+    pull();
+    const ev = ["storage", "bb:notes", ALERT_EVENT];
+    ev.forEach((e) => window.addEventListener(e, pull));
+    return () => ev.forEach((e) => window.removeEventListener(e, pull));
+  }, [symbol]);
+
+  const rows = useMemo(() => [
+    ...mine,
+    ...(ann.data?.rows ?? []).map((a): TimelineRow => ({ id: `f${a.id}`, ts: a.ts, kind: "NSE FILING", title: a.subject, detail: a.text, link: a.link })),
+  ].filter((r) => isFinite(r.ts)).sort((a, b) => b.ts - a.ts), [mine, ann.data]);
+
+  function add() {
+    const text = draft.trim();
+    if (!text) { setMsg("WRITE THE NOTE FIRST."); return; }
+    const notes = loadNotes(), now = stamp();
+    try {
+      store.setNotes([...notes, { id: nextId(notes), title: truncate(text.split("\n")[0].toUpperCase(), 60), content: text, ...linkTo([symbol]), tags: [], pinned: false, created: now, modified: now }]);
+      setDraft(""); setMsg("SAVED");
+    } catch { setMsg("STORAGE IS FULL. NOT SAVED."); }
+  }
+
+  return (
+    <div className="panel">
+      <p className="p-head">Notes and timeline — {symbol}</p>
+      <textarea className="box" rows={2} style={{ width: "100%" }} value={draft} placeholder="ADD A NOTE ON THIS SECURITY (CTRL+ENTER)" aria-label="New note"
+        onChange={(e) => { setDraft(e.target.value); setMsg(""); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) add(); }} />
+      <div className="toolbar" style={{ margin: "6px 0 8px 0" }}>
+        <button className="btn" onClick={add}>+ NOTE</button>
+        <a href="/notes" style={{ fontSize: 12 }}>ALL NOTES →</a>
+        <span className="faint" role="status" style={{ fontSize: 11 }}>{msg}</span>
+      </div>
+      {rows.length > 0 ? (
+        <div className="scrollx">
+          <table className="plain" style={{ minWidth: 0 }}>
+            <thead><tr><th>WHEN</th><th>TYPE</th><th>WHAT</th></tr></thead>
+            <tbody>{(all ? rows : rows.slice(0, 12)).map((r) => (
+              <tr key={r.id}>
+                <td className="faint" style={{ whiteSpace: "nowrap" }}>{formatTimestamp(new Date(r.ts).toISOString())}</td>
+                <td><span className="badge">{r.kind}</span></td>
+                <td style={{ whiteSpace: "normal" }}>
+                  {r.link ? <a href={r.link} target="_blank" rel="noopener noreferrer">{r.title}</a> : <strong>{r.title}</strong>}
+                  {r.detail && r.detail !== r.title && <div className="muted" style={{ fontSize: 12 }}>{truncate(r.detail, 260)}</div>}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : <p className="muted">{ann.loading ? "LOADING…" : "NOTHING RECORDED YET. NOTES, FIRED ALERTS AND FILINGS WILL COLLECT HERE."}</p>}
+      {rows.length > 12 && <button className="ghost" onClick={() => setAll((v) => !v)}>{all ? "SHOW FEWER" : `SHOW ALL ${rows.length}`}</button>}
+      <p className="faint" style={{ fontSize: 11 }}>
+        {!nse ? "FILINGS ARE SHOWN FOR NSE SHARES ONLY." : ann.err ? <>NSE FILINGS UNAVAILABLE: {ann.err} <button className="ghost" onClick={ann.reload}>RETRY</button></>
+          : `NSE'S FREE FEED HOLDS ABOUT ONE DAY, SO FILINGS BUILD UP FROM WHEN THIS APP FIRST SAW THEM${ann.data?.oldest ? ` (${formatTimestamp(new Date(ann.data.oldest).toISOString())})` : ""}.`}
+        {" "}NOTES STAY IN THIS BROWSER.
+      </p>
     </div>
   );
 }

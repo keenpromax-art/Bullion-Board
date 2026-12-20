@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import type { ActiveState } from "@/lib/terminal/workspaceStore";
-import { listWorkspaces, saveWorkspaceSnapshot, deleteWorkspace, renameWorkspace, exportWorkspace, importWorkspace } from "@/lib/terminal/workspaceStore";
+import { store } from "@/lib/store";
+import { fromTemplate, TEMPLATES, listWorkspaces, saveWorkspaceSnapshot, deleteWorkspace, renameWorkspace, exportWorkspace, importWorkspace } from "@/lib/terminal/workspaceStore";
 
 export default function WorkspaceSwitcher({
   state,
@@ -36,6 +37,12 @@ export default function WorkspaceSwitcher({
     if (!w) return;
     onLoad({ panels: w.panels, layout: w.layout, focusedId: w.focusedId, workspaceName: w.name, dirty: false }, w.name);
     setOpen(false);
+  }
+
+  function doTemplate(t: string) {
+    if (state.dirty && !confirm(`REPLACE THIS DESKTOP WITH ${t}? THE LAYOUT HERE IS NOT SAVED.`)) return;
+    const next = fromTemplate(t, state.panels.find((p) => p.id === state.focusedId)?.symbol || store.getTicker());
+    if (next) { onLoad(next, next.workspaceName); setOpen(false); }
   }
 
   return (
@@ -79,6 +86,15 @@ export default function WorkspaceSwitcher({
             </div>
           ))}
           {saved.length === 0 && <div className="sug-row"><span className="sug-meta">NO SAVED LAYOUTS — NAME + SAVE ABOVE.</span></div>}
+          <div className="sug-head">TEMPLATES</div>
+          {TEMPLATES.map((t) => (
+            <div key={t.name} className="sug-row ws-row">
+              <button className="ws-load" onClick={() => doTemplate(t.name)} title={t.note}>
+                <span className="sug-sym">{t.name}</span>
+                <span className="sug-meta">{t.note}</span>
+              </button>
+            </div>
+          ))}
           <div className="sug-head">EXPORT / IMPORT JSON</div>
           <div className="toolbar" style={{ padding: "0 12px 12px 12px" }}>
             <button className="ghost" onClick={() => {

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { stmtRow, vendorUnit, type StmtPayload } from "../lib/statements";
 import { useApi, useCompany, useHistory, useQuotes } from "../lib/quotes";
 import { chg, cr, dir, istStamp, num, pct } from "../lib/format";
 import { macdVerdict, momentumVerdict, riskVerdict, rsiVerdict, techSnapshot, trendVerdict } from "../lib/signals";
@@ -30,11 +31,6 @@ const CARDS = [
   "AI ANALYSIS",
 ] as const;
 
-interface TableLike {
-  periods?: string[];
-  rows?: Array<{ label: string; values: (number | null)[] }>;
-}
-
 export default function ResearchMode({ symbol }: { symbol: string }) {
   const router = useRouter();
   const [idx, setIdx] = useState(0);
@@ -48,8 +44,8 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
   const q = qt.data?.[symbol] ?? company.data?.quote ?? null;
   const profile = company.data?.profile ?? null;
 
-  const st = useApi<{ pl?: TableLike | null; bs?: TableLike | null; cf?: TableLike | null; unit?: string; marketCapCr?: number | null }>(
-    `/api/statements?symbol=${encodeURIComponent(symbol)}`,
+  const st = useApi<StmtPayload>(
+    `/api/statements?symbol=${encodeURIComponent(symbol)}&source=yahoo`,
     near(2)
   );
   const est = useApi<{
@@ -57,11 +53,11 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
     nextEarnings?: string | null;
     earningsTrend?: Array<{ period?: string; growth?: number | null; epsTrend?: { current?: number | null; low?: number | null; high?: number | null } }>;
   }>(`/api/estimates?symbol=${encodeURIComponent(symbol)}`, near(4));
-  const own = useApi<{ holders?: Array<{ name?: string; pct?: number }>; summary?: { insider?: number | null; institution?: number | null; promoter?: number | null } }>(
+  const own = useApi<{ periods?: string[]; latest?: Record<string, number | null>; qoq?: Record<string, number | null> }>(
     `/api/ownership?symbol=${encodeURIComponent(symbol)}`,
     near(5)
   );
-  const div = useApi<{ dividendYield?: number | null; ttmTotal?: number | null; history?: Array<{ date?: string; amount?: number }>; payoutsTTM?: number | null }>(
+  const div = useApi<{ currency?: string; ttmYieldPct?: number | null; ttmTotal?: number | null; ttmCount?: number | null; dividends?: Array<{ date: string; amount?: number }> }>(
     `/api/dividends?symbol=${encodeURIComponent(symbol)}`,
     near(6)
   );
@@ -112,7 +108,7 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
         right={
           <span className="dx-inline">
             <Link href={`/s/${encodeURIComponent(symbol)}`} style={{ fontSize: 10 }}>SECURITY →</Link>
-            <button className="dx-btn dx-ghost" style={{ minHeight: 28, fontSize: 10 }} onClick={() => company.refresh()}>
+            <button className="dx-btn dx-ghost" onClick={() => company.refresh()}>
               ⟳
             </button>
           </span>
@@ -142,7 +138,7 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
         <span className="dx-spacer" />
         <button
           className="dx-btn dx-ghost"
-          style={{ minHeight: 30, fontSize: 11 }}
+         
           disabled={idx === 0}
           onClick={() => {
             const el = trackRef.current;
@@ -153,7 +149,7 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
         </button>
         <button
           className="dx-btn dx-ghost"
-          style={{ minHeight: 30, fontSize: 11 }}
+         
           disabled={idx === CARDS.length - 1}
           onClick={() => {
             const el = trackRef.current;
@@ -172,7 +168,7 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
               cells={[
                 { label: "52W HIGH", value: num(profile?.price?.hi52, 2) },
                 { label: "52W LOW", value: num(profile?.price?.lo52, 2) },
-                { label: "MKT CAP", value: company.data?.derived?.mktCap != null ? `₹${cr(company.data.derived.mktCap)}` : "—" },
+                { label: "MKT CAP", value: company.data?.derived?.mktCap != null ? cr(company.data.derived.mktCap) : "—" },
                 { label: "P/E", value: num(company.data?.derived?.trailPE, 1) },
                 { label: "BETA", value: num(profile?.price?.beta, 2) },
                 { label: "DIV YIELD", value: company.data?.derived?.yieldPct != null ? `${company.data.derived.yieldPct.toFixed(2)}%` : "—" },
@@ -205,12 +201,12 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
         ) : (
           <MetricList
             rows={[
-              { label: "REVENUE (LATEST)", value: (() => { const r = st.data?.pl?.rows?.find((x) => /revenue|total revenue|sales/i.test(x.label)); const v = r?.values[r.values.length - 1]; return v == null ? "—" : num(v, 1); })() },
-              { label: "NET INCOME (LATEST)", value: (() => { const r = st.data?.pl?.rows?.find((x) => /net income|profit after tax/i.test(x.label)); const v = r?.values[r.values.length - 1]; return v == null ? "—" : num(v, 1); })() },
-              { label: "UNIT", value: st.data?.unit ?? "—" },
+              { label: "REVENUE (LATEST YEAR)", value: num(stmtRow(st.data?.pl, "revenue")?.values.slice(-1)[0], 0) },
+              { label: "NET INCOME (LATEST YEAR)", value: num(stmtRow(st.data?.pl, "net")?.values.slice(-1)[0], 0) },
+              { label: "UNIT", value: st.data ? vendorUnit(st.data) : "—" },
               { label: "LATEST PERIOD", value: st.data?.pl?.periods?.[st.data.pl.periods.length - 1] ?? "—" },
-              { label: "MARGIN (NET)", value: profile?.margins?.net != null ? `${profile.margins.net.toFixed(1)}%` : "—" },
-              { label: "ROE", value: profile?.margins?.roe != null ? `${profile.margins.roe.toFixed(1)}%` : "—" },
+              { label: "MARGIN (NET)", value: profile?.margins?.net != null ? pct(profile.margins.net * 100, 1) : "—" },
+              { label: "ROE", value: profile?.margins?.roe != null ? pct(profile.margins.roe * 100, 1) : "—" },
             ]}
           />
         ), "AS REPORTED BY THE FUNDAMENTALS FEED — NO RESTATEMENT.")}
@@ -255,15 +251,18 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
         ) : (
           <MetricList
             rows={[
-              { label: "INSIDER / PROMOTER", value: own.data?.summary?.promoter != null ? `${own.data.summary.promoter.toFixed(2)}%` : own.data?.summary?.insider != null ? `${own.data.summary.insider.toFixed(2)}%` : "—" },
-              { label: "INSTITUTIONAL", value: own.data?.summary?.institution != null ? `${own.data.summary.institution.toFixed(2)}%` : "—" },
-              ...(own.data?.holders ?? []).slice(0, 6).map((h) => ({
-                label: (h.name ?? "HOLDER").toUpperCase().slice(0, 22),
-                value: h.pct != null ? `${h.pct.toFixed(2)}%` : "—",
-              })),
+              ...Object.entries(own.data?.latest ?? {}).map(([k, v]) => {
+                const count = /shareholders/i.test(k);
+                const d = own.data?.qoq?.[k];
+                return {
+                  label: k.replace(/\s*\+$/, "").toUpperCase(),
+                  value: count ? num(v, 0) : `${pct(v, 2)}${d != null ? ` (${d > 0 ? "+" : ""}${d.toFixed(2)})` : ""}`,
+                };
+              }),
+              ...(own.data?.latest ? [] : [{ label: "REPORTED HOLDINGS", value: "—" }]),
             ]}
           />
-        ), "HOLDINGS AS REPORTED — GAPS STAY GAPS.")}
+        ), `HOLDINGS AS REPORTED${own.data?.periods?.length ? `, ${own.data.periods[own.data.periods.length - 1].toUpperCase()}` : ""}. CHANGE ON THE PRIOR QUARTER, IN POINTS, IN BRACKETS.`)}
 
         {/* 07 DIVIDENDS */}
         {card(6, "DIVIDENDS", div.loading && !div.data ? (
@@ -273,10 +272,10 @@ export default function ResearchMode({ symbol }: { symbol: string }) {
         ) : (
           <MetricList
             rows={[
-              { label: "DIVIDEND YIELD", value: div.data?.dividendYield != null ? `${div.data.dividendYield.toFixed(2)}%` : company.data?.derived?.yieldPct != null ? `${company.data.derived.yieldPct.toFixed(2)}%` : "—" },
+              { label: "DIVIDEND YIELD", value: div.data?.ttmYieldPct != null ? pct(div.data.ttmYieldPct, 2) : company.data?.derived?.yieldPct != null ? `${company.data.derived.yieldPct.toFixed(2)}%` : "—" },
               { label: "TTM PAYOUT", value: div.data?.ttmTotal != null ? `₹${num(div.data.ttmTotal, 2)}` : "—" },
-              { label: "PAYOUTS (TTM)", value: num(div.data?.payoutsTTM, 0) },
-              ...(div.data?.history ?? []).slice(0, 5).map((d) => ({ label: d.date ?? "—", value: `₹${num(d.amount, 2)}` })),
+              { label: "PAYOUTS (TTM)", value: num(div.data?.ttmCount, 0) },
+              ...(div.data?.dividends ?? []).slice(0, 5).map((d) => ({ label: d.date, value: `₹${num(d.amount, 2)}` })),
             ]}
           />
         ), "FROM THE CHART FEED'S DIVIDEND EVENTS.")}

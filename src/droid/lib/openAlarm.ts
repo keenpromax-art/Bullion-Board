@@ -51,7 +51,7 @@ function istParts(): { date: string; hour: number } {
 
 export async function fireOpenPing(): Promise<boolean> {
   try {
-    const r = await fetch("/api/opening", { cache: "no-store" });
+    const r = await fetch("/api/opening?summary=1", { cache: "no-store" });
     if (!r.ok) throw new Error("opening failed");
     const j = await r.json();
     const op = j?.predict;

@@ -10,6 +10,7 @@
 // is either satisfied or replaced by a statement of exactly what the filing
 // does not carry.
 
+import { ExportButton } from "@/components/ExportKit";
 import { ReadNoteGate } from "@/components/DeskPlanGate";
 import { useEffect, useMemo, useState } from "react";
 import { useStatements, useCompany, RatiosTables } from "./FundaDesks";
@@ -369,26 +370,17 @@ export function StatementsTerminal({ symbol }: { symbol: string }) {
     return { pl: mkTTM(st.qtr), cf: mkTTM(st.qtrCF), periods: ["TTM"], bsNote: "BS IS POINT-IN-TIME — SHOWING LATEST FY." };
   }, [st, basis]);
 
-  const exportCSV = () => {
-    if (!st) return;
-    const lines = [`# ${st.symbol} statements terminal export`];
-    const dump = (name: string, t: STable | null) => {
-      if (!t) return;
-      lines.push(`\n## ${name} (${t.periods.join(",")})`);
-      for (const r of t.rows) lines.push([JSON.stringify(r.label), ...r.values.map((v) => (v === null ? "" : String(v)))].join(","));
-    };
-    dump("INCOME annual", st.pl); dump("BALANCE annual", st.bs); dump("CASHFLOW annual", st.cf);
-    dump("INCOME quarterly", st.qtr); dump("RATIOS", st.rat); dump("HOLDINGS", st.sh);
-    if (est?.surprise?.length) {
-      lines.push("\n## ESTIMATE SURPRISES (quarter,actual,estimate)");
-      for (const s of est.surprise) lines.push(`${s.quarter},${s.epsActual ?? ""},${s.epsEstimate ?? ""}`);
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${st.symbol}-statements.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  const exportParts = () => {
+    if (!st) return [];
+    const part = (name: string, t: STable | null) =>
+      t ? [{ name, head: ["LINE", ...t.periods], rows: t.rows.map((r) => [r.label, ...r.values]) as unknown[][] }] : [];
+    return [
+      ...part("INCOME ANNUAL", st.pl), ...part("BALANCE ANNUAL", st.bs), ...part("CASHFLOW ANNUAL", st.cf),
+      ...part("INCOME QUARTERLY", st.qtr), ...part("RATIOS", st.rat), ...part("HOLDINGS", st.sh),
+      ...(est?.surprise?.length
+        ? [{ name: "EPS SURPRISES", head: ["QUARTER", "ACTUAL", "ESTIMATE"], rows: est.surprise.map((s: any) => [s.quarter, s.epsActual, s.epsEstimate]) }]
+        : []),
+    ];
   };
 
   const generateAISummary = async () => {
@@ -567,7 +559,7 @@ export function StatementsTerminal({ symbol }: { symbol: string }) {
               {f === "all" ? "ALL" : f === "is" ? "INCOME STMT" : f === "bs" ? "BALANCE SHEET" : "CASH FLOW"}
             </button>
           ))}
-          <button className="ghost" onClick={exportCSV}>EXPORT CSV</button>
+          <ExportButton desk="12" name={`${symbol} statements`} build={exportParts} />
         </div>
         <div className="pills" style={{ marginTop: 8 }}>
           {NAV.map(([id, l]) => (

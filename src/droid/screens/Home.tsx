@@ -3,17 +3,18 @@
 // TODAY (spec §S1) — the default home screen: market snapshot, watchlist,
 // what changed, AI brief (generated on tap, never pre-written), quick actions.
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { droidStore, todayKey } from "../lib/droidStore";
-import { useApi, useApiPoll, useQuotes } from "../lib/quotes";
+import { useApi, useApiPoll, useQuotes, useMounted } from "../lib/quotes";
 import type { BreadthRow, BriefCache, MarketRow } from "../lib/types";
 import { ago, chg, dir, istClock, istDate, num, partOfDay, pct, signed } from "../lib/format";
 import { H, ErrorState, Note, Skeleton, EmptyState, Badge } from "../ui/Pills";
 import { ListRow, SignalRow, Verdict } from "../ui/Cards";
+import Tiles, { TOOL_TILES } from "../ui/Tiles";
 
 interface BreadthResp {
   adv: number;
@@ -68,15 +69,17 @@ interface OpeningResp {
 }
 
 export default function Home() {
+  const mounted = useMounted();
   const router = useRouter();
   const market = useApi<{ rows: MarketRow[] }>("/api/market");
   const breadth = useApi<BreadthResp>("/api/breadth");
   const news = useApiPoll<NewsResp>("/api/news?feed=wire");
-  const opening = useApi<OpeningResp>("/api/opening");
-  const lists = useMemo(() => droidStore.getLists(), []);
+  const opening = useApi<OpeningResp>("/api/opening?summary=1");
+  const lists = useMemo(() => (mounted ? droidStore.getLists() : []), [mounted]);
   const watch = useMemo(() => (lists[0]?.symbols ?? []).slice(0, 6), [lists]);
   const quotes = useQuotes(watch);
-  const [brief, setBrief] = useState<BriefCache | null>(() => droidStore.getBrief());
+  const [brief, setBrief] = useState<BriefCache | null>(null);
+  useEffect(() => setBrief(droidStore.getBrief()), []);
   const [gen, setGen] = useState(false);
   const [genErr, setGenErr] = useState("");
 
@@ -97,7 +100,7 @@ export default function Home() {
     } catch {
       return { armed: 0, hit: 0 };
     }
-  }, []);
+  }, [mounted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const movers = useMemo(() => {
     const rows = [...(breadth.data?.top ?? []), ...(breadth.data?.bottom ?? [])];
@@ -167,12 +170,12 @@ export default function Home() {
     <div>
       <div className="dx-sec-top" style={{ marginBottom: 4 }}>
         <div>
-          <div className="dx-sec-meta">{istDate()}</div>
+          <div className="dx-sec-meta">{mounted ? istDate() : "—"}</div>
           <div className="dx-sec-name" style={{ fontSize: 17, color: "var(--dx-text)", fontWeight: 700 }}>
-            GOOD {partOfDay()}
+            {mounted ? `GOOD ${partOfDay()}` : "—"}
           </div>
         </div>
-        <div className="dx-sec-meta">IST {istClock()}</div>
+        <div className="dx-sec-meta">{mounted ? `IST ${istClock()}` : ""}</div>
       </div>
 
       {anyError ? (
@@ -195,6 +198,9 @@ export default function Home() {
       ) : (
         <EmptyState title="NO INDEX TAPE" desc="THE INDEX BOARD DID NOT ANSWER." />
       )}
+
+      <H>TOOLS</H>
+      <Tiles items={TOOL_TILES} />
 
       <H
         right={
@@ -363,7 +369,7 @@ export default function Home() {
                 GENERATED {new Date(briefToday.ts).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} IST
               </span>
               <span className="dx-spacer" />
-              <button className="dx-btn dx-ghost" style={{ minHeight: 34, fontSize: 11 }} onClick={generateBrief} disabled={gen}>
+              <button className="dx-btn dx-ghost" onClick={generateBrief} disabled={gen}>
                 {gen ? "WRITING…" : "REGENERATE"}
               </button>
             </div>
@@ -382,17 +388,6 @@ export default function Home() {
             {genErr ? <div className="dx-note" style={{ color: "var(--dx-red)" }}>{genErr}</div> : null}
           </>
         )}
-      </div>
-
-      <H>QUICK ACTIONS</H>
-      <div className="dx-inline">
-        <Link className="dx-pill" href="/search">⌕ SEARCH</Link>
-        <Link className="dx-pill" href="/d/67">◎ SCREENER</Link>
-        <Link className="dx-pill" href="/d/109">◐ OPENING</Link>
-        <Link className="dx-pill" href="/d/110">◈ OPTION CHAIN</Link>
-        <Link className="dx-pill" href="/d/111">▤ MACRO</Link>
-        <Link className="dx-pill" href="/brief">☀ BRIEF</Link>
-        <Link className="dx-pill" href="/more">☰ ALL DESKS</Link>
       </div>
 
       {breadth.data ? (

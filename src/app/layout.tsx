@@ -5,6 +5,8 @@ import "./styles/guided.css";
 import "../droid/styles/droid.css";
 import AIChat from "@/components/AIChat";
 import { ExplainProvider } from "@/components/Explain";
+import { AlertRunner } from "@/components/AlertsDesk";
+import { FetchLogger } from "@/components/ExportKit";
 import { ExperienceProvider } from "./experiences/ExperienceProvider";
 
 // `viewportFit: "cover"` is what makes the env(safe-area-inset-*) values in
@@ -58,6 +60,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       </head>
       <body>
+        <FetchLogger />
+        <AlertRunner />
         <ExperienceProvider>
           <ExplainProvider>{children}</ExplainProvider>
         </ExperienceProvider>

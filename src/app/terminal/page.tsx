@@ -15,8 +15,8 @@ import WorkspaceSwitcher from "@/components/terminal/WorkspaceSwitcher";
 import { panelCode, panelTitle } from "@/components/terminal/Panel";
 import {
   loadShell, saveShell, blankDesktop, deskName, splitsFor, defaultSplits, MAX_DESKTOPS,
-  uid, fitLayout, capPanels, MAX_PANELS,
-  type ActiveState, type PanelSpec, type ShellState, type TilingPreset,
+  uid, fitLayout, capPanels, MAX_PANELS, replacePanel, moveGroup, joinGroup,
+  type LinkGroup, type ActiveState, type PanelSpec, type ShellState, type TilingPreset,
 } from "@/lib/terminal/workspaceStore";
 import { installShortcuts } from "@/lib/terminal/keyboardShortcuts";
 import { FUNCTION_KEY_MAP } from "@/lib/terminal/functionKeyMap";
@@ -130,7 +130,7 @@ function Inner() {
   const focusTag = useMemo(() => {
     if (!focused) return "";
     const id = MODULE_MAP[focused.funcId] ? focused.funcId : panelCode(focused);
-    return `${id} · ${panelTitle(focused)}`.toUpperCase();
+    return `${id} · ${panelTitle(focused)}${focused.group ? ` · G${focused.group}` : ""}`.toUpperCase();
   }, [focused]);
 
   const focusStatus = useMemo(() => {
@@ -188,13 +188,34 @@ function Inner() {
     setShell({ ...shell, desktops, names, idx });
   }
 
-  const applyCommand = useCallback((ticker: string | null, funcId: string | null, openNew: boolean) => {
+  const applyCommand = useCallback((ticker: string | null, funcId: string | null, openNew: boolean, group: LinkGroup | 0 | null = null) => {
     patchActive((prev) => {
       if (!prev) return prev;
       // Resolve defaults.
       let t = ticker;
       let f = funcId;
-      const focusSym = prev.panels.find((p) => p.id === prev.focusedId)?.symbol;
+      const focusPanel = prev.panels.find((p) => p.id === prev.focusedId);
+      const focusSym = focusPanel?.symbol;
+      // G1–G4 / G0 alone: link or unlink the focused panel.
+      if (group !== null && !t && !f) {
+        if (!focusPanel) return prev;
+        return { ...prev, panels: joinGroup(prev.panels, focusPanel.id, group || null), dirty: true };
+      }
+      if (t && !f && !openNew) {
+        const sym = normalizeTicker(t);
+        // SYM G2: move that group wherever the focus is. An empty group is
+        // started by the focused panel.
+        // SYM alone in a linked panel: the command line targets the focused
+        // group, so every member keeps its function and takes the security.
+        const target = group || (group === null ? focusPanel?.group : null);
+        if (target && focusPanel) {
+          try { store.setTicker(sym); } catch { /* ignore */ }
+          const seeded = prev.panels.some((p) => p.group === target)
+            ? prev.panels
+            : joinGroup(prev.panels, focusPanel.id, target);
+          return { ...prev, panels: moveGroup(seeded, target, sym), dirty: true };
+        }
+      }
       if (f && !t) t = focusSym ?? store.getTicker();
       if (t && !f) {
         f = lastFunc.current[t] ?? lastFunc.current[t.replace(".NS", "")] ?? DEFAULT_OVERVIEW;
@@ -205,32 +226,31 @@ function Inner() {
       try { store.setTicker(sym); } catch { /* ignore */ }
       lastFunc.current = { ...lastFunc.current, [sym]: f };
       writeLastFunc(lastFunc.current);
+      const linkOf = (p?: PanelSpec) => (group === null ? p?.group ?? null : group || null);
+      const placeFocused = () => {
+        const cur = prev.panels.find((p) => p.id === prev.focusedId);
+        return cur
+          ? replacePanel(prev.panels, cur.id, { ...cur, funcId: f!, symbol: sym, task: null, group: linkOf(cur) })
+          : prev.panels;
+      };
       if (openNew) {
         // At the 4-panel cap a "new panel" request reuses the focused panel.
         if (!prev.focusedId) {
-          const np: PanelSpec = { id: uid(), funcId: f, symbol: sym };
+          const np: PanelSpec = { id: uid(), funcId: f, symbol: sym, group: linkOf() };
           return { ...prev, panels: [np], focusedId: np.id, dirty: true };
         }
         if (prev.panels.length >= MAX_PANELS) {
-          return {
-            ...prev,
-            panels: prev.panels.map((p) => (p.id === prev.focusedId ? { ...p, funcId: f!, symbol: sym, task: null } : p)),
-            dirty: true,
-          };
+          return { ...prev, panels: placeFocused(), dirty: true };
         }
-        const np: PanelSpec = { id: uid(), funcId: f, symbol: sym };
-        return { ...prev, panels: [...prev.panels, np], focusedId: np.id, dirty: true };
+        const np: PanelSpec = { id: uid(), funcId: f, symbol: sym, group: linkOf() };
+        return { ...prev, panels: replacePanel([...prev.panels, np], np.id, np), focusedId: np.id, dirty: true };
       }
       // Replace focused panel (or create one if none).
       if (!prev.focusedId) {
-        const np: PanelSpec = { id: uid(), funcId: f, symbol: sym };
+        const np: PanelSpec = { id: uid(), funcId: f, symbol: sym, group: linkOf() };
         return { ...prev, panels: [np], focusedId: np.id, dirty: true };
       }
-      return {
-        ...prev,
-        panels: prev.panels.map((p) => (p.id === prev.focusedId ? { ...p, funcId: f!, symbol: sym, task: null } : p)),
-        dirty: true,
-      };
+      return { ...prev, panels: placeFocused(), dirty: true };
     });
   }, []);
 
@@ -309,7 +329,7 @@ function Inner() {
       <CommandLine
         focusedLabel={focusTag}
         feedOk={feedOk}
-        onSubmit={(t, f, openNew, _raw, special) => {
+        onSubmit={(t, f, openNew, _raw, special, group) => {
           if (special === "MENU") {
             // BBG MENU key: back to the function directory (in place,
             // or a new panel with Shift+Enter / trailing NEW).
@@ -352,7 +372,7 @@ function Inner() {
             });
             return;
           }
-          applyCommand(t, f, openNew);
+          applyCommand(t, f, openNew, group);
         }}
         inputRef={cmdRef}
       />
@@ -388,7 +408,13 @@ function Inner() {
             patchActive((prev) => {
               if (!prev) return prev;
               try { if (next.symbol) store.setTicker(next.symbol); } catch { /* ignore */ }
-              return { ...prev, panels: prev.panels.map((p) => (p.id === id ? next : p)), dirty: true };
+              const was = prev.panels.find((p) => p.id === id);
+              // Joining a group adopts its security; any other change made in a
+              // linked panel carries the rest of the group with it.
+              const panels = was && (was.group ?? null) !== (next.group ?? null) && was.symbol === next.symbol
+                ? joinGroup(prev.panels.map((p) => (p.id === id ? next : p)), id, next.group ?? null)
+                : replacePanel(prev.panels, id, next);
+              return { ...prev, panels, dirty: true };
             });
           }}
           onDuplicate={(id) => {

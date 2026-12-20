@@ -76,16 +76,38 @@ export interface XbrlSource {
   caveat?: string | null;
 }
 
+type XbrlOpts = { ua?: string | null; basis?: "Consolidated" | "Standalone"; annualLimit?: number; quarterlyLimit?: number; months?: number; now?: string };
+const xbrlCache = new Map<string, { value: Promise<XbrlSource>; until: number }>();
+
 /**
  * IS / BS / CFS for a ticker, resolved from the registrant's own filings.
  * Never throws: a registry that cannot answer comes back as `ok:false` with an
  * UPPERCASE reason, because callers render that reason rather than an empty
  * table that would read like a result.
  */
-export async function resolveXbrl(
-  symbol: string,
-  opts: { ua?: string | null; basis?: "Consolidated" | "Standalone"; annualLimit?: number; quarterlyLimit?: number; months?: number; now?: string } = {}
-): Promise<XbrlSource> {
+export async function resolveXbrl(symbol: string, opts: XbrlOpts = {}): Promise<XbrlSource> {
+  // Reading ~20 documents one by one takes about 20 seconds and filings change
+  // quarterly, so a complete answer is kept for hours and one with gaps for
+  // minutes. Callers asking together share one read.
+  const key = JSON.stringify([symbol.trim().toUpperCase(), opts.basis, opts.annualLimit, opts.quarterlyLimit, opts.months, opts.now]);
+  const hit = xbrlCache.get(key);
+  if (hit && hit.until > Date.now()) return hit.value;
+  const value = readXbrl(symbol, opts);
+  const entry = { value, until: Date.now() + 120_000 };
+  xbrlCache.delete(key);
+  xbrlCache.set(key, entry);
+  if (xbrlCache.size > 60) xbrlCache.delete(xbrlCache.keys().next().value as string);
+  value.then(
+    (r) => {
+      if (!r.ok) xbrlCache.delete(key);
+      else entry.until = Date.now() + (r.partial ? 600_000 : 6 * 3600_000);
+    },
+    () => xbrlCache.delete(key)
+  );
+  return value;
+}
+
+async function readXbrl(symbol: string, opts: XbrlOpts): Promise<XbrlSource> {
   const ua = opts.ua ?? null;
   const rg = await resolveRegion(symbol, ua);
   const today = opts.now ?? new Date().toISOString().slice(0, 10);

@@ -30,7 +30,9 @@ function useChartWidth(fallback = W) {
   return { ref, width };
 }
 
-export function useHoverIndex(count: number) {
+/** `count` may be a getter, for a chart that has to call this before it knows
+ *  its length: hooks cannot come after the "no data yet" early return. */
+export function useHoverIndex(count: number | (() => number)) {
   const [hover, setHover] = useState<number | null>(null);
   return {
     hover,
@@ -38,8 +40,9 @@ export function useHoverIndex(count: number) {
       onMouseMove: (e: React.MouseEvent<SVGSVGElement>) => {
         const rect = e.currentTarget.getBoundingClientRect();
         const x = e.clientX - rect.left;
-        const i = Math.round((x / Math.max(rect.width, 1)) * (count - 1));
-        setHover(Math.max(0, Math.min(count - 1, i)));
+        const c = typeof count === "function" ? count() : count;
+        const i = Math.round((x / Math.max(rect.width, 1)) * (c - 1));
+        setHover(Math.max(0, Math.min(c - 1, i)));
       },
       onMouseLeave: () => setHover(null),
     },
@@ -127,6 +130,8 @@ export function LineChart({ series, height = 140, yFmt = (v: number) => v.toFixe
 }) {
   const { ref: wrapRef, width: cw } = useChartWidth();
   const all = series.flatMap((s) => s.values).filter((v): v is number => v !== null && isFinite(v));
+  let count = 0;
+  const { hover, bind } = useHoverIndex(() => count);
   if (!all.length) return <p className="muted">NO SERIES.</p>;
   const trimmed = trimLead(
     series.map((s) => s.values),
@@ -143,7 +148,7 @@ export function LineChart({ series, height = 140, yFmt = (v: number) => v.toFixe
         : xLabels;
   const mn = Math.min(...all), mx = Math.max(...all);
   const n = Math.max(...tseries.map((s) => s.values.length));
-  const { hover, bind } = useHoverIndex(n);
+  count = n;
   const yOf = (v: number) => height - 8 - ((v - mn) / (mx - mn || 1)) * (height - 16);
   const xOf = (i: number) => (i / Math.max(n - 1, 1)) * cw;
   const showDots = n <= 12;
@@ -214,10 +219,12 @@ export function AreaChart({ values, height = 120, color = "var(--sec)", fill = "
   const vals = tl.vals[0];
   const tdates = dates?.slice(values.length - vals.length);
   const f = vals.filter((v): v is number => v !== null && isFinite(v));
+  let count = 0;
+  const { hover, bind } = useHoverIndex(() => count);
   if (f.length < 2) return <p className="muted">NO SERIES.</p>;
   const mn = Math.min(...f), mx = Math.max(...f);
   const n = vals.length;
-  const { hover, bind } = useHoverIndex(n);
+  count = n;
   const pts = vals.map((v, i) => {
     const vv = v === null || !isFinite(v) ? f[0] : v;
     return `${((i / Math.max(n - 1, 1)) * cw).toFixed(1)},${(height - 6 - ((vv - mn) / (mx - mn || 1)) * (height - 12)).toFixed(1)}`;
@@ -258,6 +265,8 @@ export function BarChart({ values, labels, height = 120, posColor = "var(--green
   symbol?: string; desk?: string;
 }) {
   const f = values.filter((v): v is number => v !== null && isFinite(v));
+  let count = 0;
+  const { hover, bind } = useHoverIndex(() => count);
   if (!f.length) return <p className="muted">NO SERIES.</p>;
   const tl = trimLead([values], (labels ?? values.map((_, i) => String(i))));
   const vals = tl.vals[0];
@@ -267,7 +276,7 @@ export function BarChart({ values, labels, height = 120, posColor = "var(--green
   const zeroY = 6 + (mx / span) * (height - 12);
   const bw = W / vals.length;
   const peak = f.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), f[0]);
-  const { hover, bind } = useHoverIndex(vals.length);
+  count = vals.length;
   const hv = hover !== null ? vals[hover] : null;
   return (
     <div>
@@ -309,6 +318,8 @@ export function GroupedBars({ series, periods, height = 150, fmt = (v: number) =
   periods?: string[]; height?: number; fmt?: (v: number) => string; symbol?: string; desk?: string;
 }) {
   const all = series.flatMap((s) => s.values).filter((v): v is number => v !== null && isFinite(v));
+  let count = 0;
+  const { hover, bind } = useHoverIndex(() => count);
   if (!all.length) return <p className="muted">NO SERIES.</p>;
   const tl = trimLead(
     series.map((s) => s.values),
@@ -322,7 +333,7 @@ export function GroupedBars({ series, periods, height = 150, fmt = (v: number) =
   const n = Math.max(...tseries.map((s) => s.values.length));
   const gw = W / n;
   const bw = Math.max(2, (gw - 8) / Math.max(tseries.length, 1));
-  const { hover, bind } = useHoverIndex(n);
+  count = n;
   return (
     <div>
       <div className="chart-wrap">

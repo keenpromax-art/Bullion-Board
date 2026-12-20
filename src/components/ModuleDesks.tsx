@@ -6,6 +6,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { chatComplete, aiSystem } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { Donut, HBars, AreaChart, Histogram } from "./charts";
+import { ExportButton } from "./ExportKit";
+import { SecurityTimeline } from "./NotesDesk";
+import { checkDigest, digestPrompt, type Digest } from "@/lib/digest";
+import { deskLink } from "@/lib/functionMenus";
+import { MODULE_MAP } from "@/lib/modules";
+import { mySymbols } from "@/lib/useCalendar";
+import { BOOK_EVENT } from "@/lib/portfolio";
 
 /* ---------------- shared ---------------- */
 
@@ -65,36 +72,6 @@ function SentBadge({ label }: { label: string }) {
   return <span className={`badge ${cls}`}><span className="dot" />{label}</span>;
 }
 
-/**
- * CSV writer, shared across desks.
- *
- * Exported because it was originally private here and every desk that wanted a
- * download grew its own copy — four near-identical blocks by the time the
- * seasonality desk needed one. The escaping is RFC 4180: a field containing a
- * comma, quote or newline is quoted, and inner quotes are doubled. That last
- * part is not decoration: ticker names with an ampersand are harmless, but a
- * desk that ever exports free-text would silently corrupt the file without it.
- *
- * Nulls and undefined become empty fields rather than the strings "null" or
- * "undefined", which is what String(v) would otherwise produce and which would
- * then read as real data in Excel.
- */
-export function downloadCSV(name: string, header: string[], rows: unknown[][]) {
-  const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const csv = [header, ...rows].map((r) => r.map(esc).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
 function MiniSpark({ data, w = 120, h = 28 }: { data: number[]; w?: number; h?: number }) {
   if (!data || data.length < 2) return <span className="faint">—</span>;
   const mn = Math.min(...data), mx = Math.max(...data);
@@ -112,8 +89,13 @@ function MiniSpark({ data, w = 120, h = 28 }: { data: number[]; w?: number; h?: 
 
 interface NewsPayload {
   symbol: string; feed: string; count: number; bull: number; bear: number; neut: number;
-  sources: string[]; items: Array<{ id: string; title: string; link: string; source: string; published: string; ago: string; score: number; label: string; desc?: string }>;
+  sources: string[]; items: Array<{ id: string; title: string; link: string; source: string; published: string; ago: string; score: number; label: string; desc?: string; tickers?: string[] }>;
+  tagged?: boolean;
 }
+
+type Scope = "ALL" | "WATCHLIST" | "PORTFOLIO";
+interface FilingRow { id: string; symbol: string | null; company: string; subject: string; text: string; link: string; ts: number }
+const MAX_TAGS = 3;
 
 function hhmm(iso: string, fallback: string): string {
   const t = Date.parse(iso ?? "");
@@ -194,7 +176,7 @@ function ReaderPane({ item, art, loading, err, onClose, onRetry }: {
   );
 }
 
-export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; feed: string; title: string; initialQ?: string }) {
+export function NewsDesk({ symbol, feed, title, initialQ, onOpen }: { symbol: string; feed: string; title: string; initialQ?: string; onOpen?: (funcId: string, symbol: string) => void }) {
   const tabs = useMemo(() => {
     const base = [
       { id: feed, label: title },
@@ -210,12 +192,15 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
   const [draft, setDraft] = useState(initialQ ?? "");
   const [appliedQ, setAppliedQ] = useState(initialQ ?? "");
   const [narrow, setNarrow] = useState("");
-  const [sent, setSent] = useState<"ALL" | "BULL" | "BEAR" | "NEUT">("ALL");
+  const [sent, setSent] = useState<"ALL" | "BULL" | "BEAR" | "NEUT" | "FILING">("ALL");
   const [topOnly, setTopOnly] = useState(false);
   const [shown, setShown] = useState(15);
   const [read, setRead] = useState<string[]>([]);
-  const [aiOut, setAiOut] = useState("");
+  const [digest, setDigest] = useState<(Digest & { stories: NewsPayload["items"] }) | null>(null);
+  const [aiErr, setAiErr] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
+  const [scope, setScope] = useState<Scope>("ALL");
+  const [mine, setMine] = useState<{ watch: string[]; held: string[] }>({ watch: [], held: [] });
   const [openId, setOpenId] = useState<string | null>(null);
   const [art, setArt] = useState<{ title: string; paragraphs: string[]; fallback?: boolean } | null>(null);
   const [artLoading, setArtLoading] = useState(false);
@@ -237,19 +222,46 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
     `/api/news?${isWire ? "" : `symbol=${encodeURIComponent(symbol)}&`}feed=${effFeed}${effQ ? `&q=${encodeURIComponent(effQ)}` : ""}`
   );
 
+  useEffect(() => {
+    const pull = () => setMine(mySymbols());
+    pull();
+    window.addEventListener("storage", pull);
+    window.addEventListener(BOOK_EVENT, pull);
+    return () => { window.removeEventListener("storage", pull); window.removeEventListener(BOOK_EVENT, pull); };
+  }, []);
+
+  // NSE filings join the all-stories wire and the company tab. Fail-open: the
+  // wire still runs when the exchange feed does not.
+  const scopeList = scope === "WATCHLIST" ? mine.watch : scope === "PORTFOLIO" ? mine.held : null;
+  const filingsUrl = !(isWire && !effQ) && effFeed !== "company" ? null
+    : `/api/announcements?limit=${scopeList ? 200 : 60}${effFeed === "company" ? `&symbols=${encodeURIComponent(symbol)}` : scopeList?.length ? `&symbols=${encodeURIComponent(scopeList.join(","))}` : ""}`;
+  const { data: filings, err: filingsErr, reload: reloadFilings } = useJson<{ rows: FilingRow[] }>(filingsUrl);
+  const all = useMemo(() => {
+    const news = data?.items ?? [];
+    if (!filingsUrl) return news;
+    const notes: NewsPayload["items"] = (filings?.rows ?? []).map((f) => ({
+      id: `nse-${f.id}`, title: `${f.company}: ${f.subject}${f.text && f.text !== f.subject ? `. ${f.text}` : ""}`, link: f.link, source: "NSE FILING",
+      published: new Date(f.ts).toISOString(), ago: "", score: 0, label: "FILING", desc: f.text, tickers: f.symbol ? [f.symbol] : [],
+    }));
+    // The company tab keeps its relevance order with filings on top. A wire reads newest first.
+    if (effFeed === "company") return [...notes, ...news];
+    return [...news, ...notes].sort((a, b) => (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0));
+  }, [data, filings, filingsUrl, effFeed]);
+
   // Auto-refresh every 60 seconds — skipped while the tab is hidden so a
   // background desk is not spending an upstream pull a minute for nobody.
   useEffect(() => {
     const id = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
       reload();
+      reloadFilings();
     }, 60_000);
     const onVis = () => { if (document.visibilityState === "visible") reload(); };
     document.addEventListener("visibilitychange", onVis);
     return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, [reload]);
 
-  const newCount = useNewStoryCount(data?.items, !loading && !err);
+  const newCount = useNewStoryCount(data ? all : null, !loading && !err);
 
   function markRead(id: string) {
     setRead((prev) => {
@@ -284,17 +296,17 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
   }
 
   async function brief() {
-    if (!data || data.items.length === 0) return;
-    setAiLoading(true); setAiOut("");
-    const lines = data.items.slice(0, 10).map((n, i) => `${i + 1}. [${n.label}] ${n.title} (${n.source})`).join("\n");
+    const stories = items.slice(0, 15);
+    if (!stories.length) return;
+    setAiLoading(true); setDigest(null); setAiErr("");
     try {
       const txt = await chatComplete([
         { role: "system", content: aiSystem.wireBrief() },
-        { role: "user", content: `SEC ${symbol}. HEADLINES (USE ONLY THESE, NEWEST FIRST):\n${lines}\nTASK: 3-BULLET BRIEF + 1 RISK LINE.` },
+        { role: "user", content: digestPrompt(stories) },
       ], { apiKey: store.getORKey(), model: store.getORModel() });
-      setAiOut(txt);
+      setDigest({ ...checkDigest(txt, stories), stories });
     } catch (e: any) {
-      setAiOut(`AI ERR: ${e.message}`);
+      setAiErr(`AI ERR: ${e.message}`);
     } finally {
       setAiLoading(false);
     }
@@ -324,19 +336,20 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
     return s;
   };
 
-  const items = (data?.items ?? []).filter((n) => {
+  const inScope = scopeList ? all.filter((n) => n.tickers?.some((t) => scopeList.includes(t))) : all;
+  const items = inScope.filter((n) => {
     if (sent !== "ALL" && n.label !== sent) return false;
     if (narrow && !(n.title + " " + n.source).toUpperCase().includes(narrow.toUpperCase())) return false;
     return true;
   });
   const topItems = useMemo(() => (data?.items ?? [])
-    .filter((n) => isToday(n.published))
+    .filter((n) => isToday(n.published) && (!scopeList || n.tickers?.some((t) => scopeList.includes(t))))
     .map((n) => ({ n, s: valueScore(n) }))
     .sort((a, b) => b.s - a.s)
     .slice(0, 12)
     .map((x) => x.n),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data]);
+    [data, scope, mine]);
   const showingTop = topOnly && topItems.length > 0;
   const listItems = showingTop ? topItems : items;
   const visible = showingTop ? topItems : items.slice(0, shown);
@@ -344,12 +357,17 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
     | { publishersLive: number; publishersTotal: number; publishersDown: string[]; collapsed: number; stale: number }
     | undefined;
   const tape = (data?.items ?? []).slice(0, 8);
-  const counts: Array<{ k: "ALL" | "BULL" | "BEAR" | "NEUT"; n: number }> = [
-    { k: "ALL", n: (data?.items ?? []).length },
-    { k: "BULL", n: data?.bull ?? 0 },
-    { k: "BEAR", n: data?.bear ?? 0 },
-    { k: "NEUT", n: data?.neut ?? 0 },
-  ];
+  const counts = (["ALL", "BULL", "BEAR", "NEUT", "FILING"] as const)
+    .map((k) => ({ k, n: k === "ALL" ? inScope.length : inScope.filter((x) => x.label === k).length }))
+    .filter((c) => c.k !== "FILING" || filingsUrl);
+
+  const tags = (n: NewsPayload["items"][number]) => (n.tickers ?? []).slice(0, MAX_TAGS).map((t) => {
+    const s = t.replace(/\.NS$/, "");
+    const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+    return onOpen
+      ? <button key={t} className="term-panel-sym as-btn" style={{ marginRight: 6 }} onKeyDown={stop} onClick={(e) => { stop(e); onOpen("17", t); }}>{s}</button>
+      : <a key={t} className="sec" style={{ marginRight: 6 }} onKeyDown={stop} onClick={stop} href={deskLink(MODULE_MAP["17"], t)}>{s}</a>;
+  });
 
   return (
     <div className="top">
@@ -422,6 +440,12 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
             ☑ {c.k} {c.n}
           </button>
         ))}
+        {(["ALL", "WATCHLIST", "PORTFOLIO"] as Scope[]).map((s) => (
+          <button key={s} className={`top-check${scope === s ? " active" : ""}`} aria-pressed={scope === s} title={s === "ALL" ? "Stories about any company" : `Stories that name a company in your ${s.toLowerCase()}`}
+            onClick={() => { setScope(s); setShown(15); }}>
+            ◎ {s === "ALL" ? "ANY SEC" : s}
+          </button>
+        ))}
       </div>
 
       <div className="top-cols">
@@ -438,8 +462,8 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
                   {n.link
                     ? <span className="top-head" role="link" tabIndex={0} style={{ cursor: "pointer" }}
                         onClick={() => openArticle(n)}
-                        onKeyDown={(e) => { if (e.key === "Enter") openArticle(n); }}>{n.title}</span>
-                    : <span className="top-head">{n.title}</span>}
+                        onKeyDown={(e) => { if (e.key === "Enter") openArticle(n); }}>{tags(n)}{n.title}</span>
+                    : <span className="top-head">{tags(n)}{n.title}</span>}
                   <span className="top-src">{n.source.slice(0, 14)}</span>
                   <span className="top-time">{hhmm(n.published, n.ago)}</span>
                   {!isRead && <span className="unread" title="unread" />}
@@ -447,18 +471,18 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
               );
             })}
           </ol>
-          {data && listItems.length === 0 && (data.items ?? []).length > 0 && (
+          {data && listItems.length === 0 && all.length > 0 && (
             <p className="muted">
-              NO STORIES MATCH {sent !== "ALL" ? `${sent} + ` : ""}{narrow ? `“${narrow}”` : "FILTERS"} —{" "}
+              {scopeList?.length === 0 ? `YOUR ${scope} IS EMPTY` : scopeList && !inScope.length ? `NO STORY NAMES A COMPANY IN YOUR ${scope}` : <>NO STORIES MATCH {sent !== "ALL" ? `${sent} + ` : ""}{narrow ? `“${narrow}”` : "FILTERS"}</>} —{" "}
               <button
                 className="ghost" style={{ marginLeft: 6, padding: "2px 10px" }}
-                onClick={() => { setNarrow(""); setSent("ALL"); setShown(15); }}
+                onClick={() => { setNarrow(""); setSent("ALL"); setScope("ALL"); setShown(15); }}
               >
                 CLEAR
               </button>
             </p>
           )}
-          {data && listItems.length === 0 && (data.items ?? []).length === 0 && <p className="muted">WIRE QUIET — RETRY IN A MINUTE.</p>}
+          {data && listItems.length === 0 && all.length === 0 && <p className="muted">WIRE QUIET — RETRY IN A MINUTE.</p>}
           {!showingTop && shown < listItems.length && <button className="ghost" style={{ marginTop: 8 }} onClick={() => setShown((s) => s + 15)}>MORE » ({listItems.length - shown} LEFT)</button>}
         </div>
 
@@ -486,20 +510,37 @@ export function NewsDesk({ symbol, feed, title, initialQ }: { symbol: string; fe
             ))}
           </div>
           <div className="rail-panel">
-            <div className="rail-sub">AI Brief</div>
-            <button className="btn" style={{ padding: "5px 12px", fontSize: 11 }} onClick={brief} disabled={aiLoading || !data}>{aiLoading ? "RUNNING…" : "RUN"}</button>
-            {aiOut && <pre className="ai" style={{ marginTop: 6, fontSize: 11 }}>{aiOut}</pre>}
+            <div className="rail-sub">AI Digest</div>
+            <button className="btn" style={{ padding: "5px 12px", fontSize: 11 }} onClick={brief} disabled={aiLoading || !items.length}>{aiLoading ? "RUNNING…" : "RUN"}</button>
+            {aiErr && <p className="neg" style={{ fontSize: 11 }}>{aiErr}</p>}
+            {digest?.lines.map((l, i) => (
+              <p key={i} style={{ fontSize: 11.5, margin: "6px 0 0 0" }}>{l.text} {l.cites.map((c) => (
+                <button key={c} className="term-panel-sym as-btn" title={digest.stories[c - 1].title} onClick={() => openArticle(digest.stories[c - 1])}>[{c}]</button>
+              ))}</p>
+            ))}
+            {digest && (
+              <p className="faint" style={{ fontSize: 10.5 }}>
+                {digest.lines.length ? "EACH NUMBER OPENS ITS STORY." : "NO LINE COULD BE TIED TO A STORY."}
+                {digest.dropped > 0 && ` ${digest.dropped} LINE${digest.dropped > 1 ? "S" : ""} DROPPED: NO SOURCE, OR A FIGURE NOT IN THE HEADLINE.`}
+              </p>
+            )}
           </div>
         </div>
       </div>
 
+      <p className="faint" style={{ fontSize: 11 }}>
+        TICKERS ARE MATCHED BY COMPANY NAME IN THE HEADLINE, SO A STORY THAT DOES NOT NAME THE COMPANY STAYS UNTAGGED.
+        {data && data.tagged === false && " NSE'S COMPANY LIST IS UNAVAILABLE, SO NOTHING IS TAGGED RIGHT NOW."}
+        {filingsUrl && (filingsErr ? " NSE FILINGS FEED IS DOWN." : filings && !filings.rows.length ? " NO NSE FILING HERE YET. NSE'S FEED RESTARTS EACH MIDNIGHT." : "")}
+      </p>
+
       {openId && (
         <ReaderPane
-          item={(data?.items ?? []).find((x: any) => x.id === openId) ?? null}
+          item={all.find((x) => x.id === openId) ?? null}
           art={art} loading={artLoading} err={artErr}
           onClose={() => { setOpenId(null); setArt(null); setArtErr(""); }}
           onRetry={() => {
-            const n = (data?.items ?? []).find((x: any) => x.id === openId);
+            const n = all.find((x) => x.id === openId);
             if (n) openArticle(n);
           }}
         />
@@ -776,14 +817,6 @@ export function ScreenerDesk({ kind }: { kind: string }) {
   const maxSwing = swingRows.length ? Math.max(...swingRows.map((r: any) => Math.abs(r.score ?? 0)), 1) : 1;
   const short = (s: string) => String(s ?? "").replace(".NS", "");
 
-  function exportAll() {
-    const out: unknown[][] = [];
-    momRows.forEach((r: any) => out.push(["MOMENTUM", short(r.symbol), r.price ?? "", r.chg20Pct ?? ""]));
-    overRows.forEach((r: any) => out.push(["OVERSOLD", short(r.symbol), r.price ?? "", r.rsi14 ?? ""]));
-    swingRows.forEach((r: any) => out.push(["SWING", short(r.symbol), r.price ?? "", r.score ?? ""]));
-    downloadCSV(`scan-workflow.csv`, ["BOARD", "SEC", "PX", "VAL"], out);
-  }
-
   // Single-kind chart metric: momentum -> 20D%, oversold -> mean-reversion edge (50-RSI), swing -> score.
   const chartRows = useMemo(() => {
     if (kind === "oversold") return [...rows].sort((a: any, b: any) => (a.rsi14 ?? 99) - (b.rsi14 ?? 99)).slice(0, 10).map((r: any) => ({
@@ -826,16 +859,19 @@ export function ScreenerDesk({ kind }: { kind: string }) {
       <div className="toolbar" style={{ marginBottom: 8 }}>
         {loading && <span className="muted">SCANNING…</span>}
         {err && <button className="ghost" onClick={reload}>RETRY</button>}
-        {isAll && (momRows.length > 0) && <button className="ghost" onClick={exportAll}>↓ CSV ALL</button>}
+        {isAll && (momRows.length > 0) && <ExportButton desk="67" name="Scan workflow" build={() => ({
+          head: ["BOARD", "SEC", "PX", "VAL"],
+          rows: [
+            ...momRows.map((r: any) => ["MOMENTUM", short(r.symbol), r.price, r.chg20Pct]),
+            ...overRows.map((r: any) => ["OVERSOLD", short(r.symbol), r.price, r.rsi14]),
+            ...swingRows.map((r: any) => ["SWING", short(r.symbol), r.price, r.score]),
+          ],
+        })} />}
         {!isAll && rows.length > 0 && (
-          <button
-            className="ghost"
-            onClick={() => downloadCSV(
-              `scan-${kind}.csv`,
-              ["SEC", "PX", "CHG20", "RSI14", "YIELD", "OFFHI", "PATTERN"],
-              rows.map((r: any) => [r.symbol, r.price, r.chg20Pct ?? "", r.rsi14 ?? "", r.yieldPct ?? "", r.offHighPct ?? "", r.pattern ?? ""])
-            )}
-          >↓ CSV</button>
+          <ExportButton desk="67" name={`Scan ${kind}`} build={() => ({
+            head: ["SEC", "PX", "CHG20", "RSI14", "YIELD", "OFFHI", "PATTERN"],
+            rows: rows.map((r: any) => [r.symbol, r.price, r.chg20Pct, r.rsi14, r.yieldPct, r.offHighPct, r.pattern]),
+          })} />
         )}
       </div>
       {!isAll && (kind === "momentum" || kind === "swing" || kind === "oversold") && rows.length > 0 && (
@@ -1007,14 +1043,10 @@ export function BacktestDesk({ symbol, strat, title }: { symbol: string; strat: 
         <div className="panel">
           <p className="p-head">Trade log — latest first</p>
           <div className="toolbar" style={{ marginBottom: 8 }}>
-            <button
-              className="ghost"
-              onClick={() => downloadCSV(
-                `trades-${symbol}.csv`,
-                ["ENTRY", "EXIT", "IN", "OUT", "RET_PCT"],
-                data.trades.map((t: any) => [t.entryDate, t.exitDate, t.entry, t.exit, t.retPct])
-              )}
-            >↓ CSV</button>
+            <ExportButton desk="68" name={`${symbol} trades`} build={() => ({
+              head: ["ENTRY", "EXIT", "IN", "OUT", "RET_PCT"],
+              rows: data.trades.map((t: any) => [t.entryDate, t.exitDate, t.entry, t.exit, t.retPct]),
+            })} />
           </div>
           <table className="plain">
             <thead><tr><th>ENTRY</th><th>EXIT</th><th style={{ textAlign: "right" }}>IN</th><th style={{ textAlign: "right" }}>OUT</th><th style={{ textAlign: "right" }}>RET %</th></tr></thead>
@@ -1397,6 +1429,7 @@ export function CompanyDesk({ symbol }: { symbol: string }) {
         </>
       )}
       <CompanyChart symbol={symbol} />
+      <SecurityTimeline symbol={symbol} />
     </div>
   );
 }

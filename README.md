@@ -412,6 +412,15 @@ git push -u origin main
 - `GET /api/market` — cross-asset board snapshot (see also `/api/breadth`)
 - `GET /api/news?symbol=RELIANCE.NS&feed=wire` — RSS wire with sentiment
 - `GET /api/screener?kind=momentum` — Nifty-50 scans (`momentum`, `dip`, `swing`, `all`)
+- `GET /api/nsescreen` — daily snapshot of every NSE share for `SCRN`
+- `GET /api/calendar?symbols=…` — results, ex-dates, IPOs, auctions, MPC, expiries
+- `GET /api/announcements?symbols=…&limit=60` — NSE filings feed
+- `GET /api/fxboard` — currencies and commodities with RBI reference rates
+- `GET /api/flows`, `/api/flows/cash` — participant positions, futures and options; FPI and fund cash flows
+- `GET /api/mf?q=…`, `?codes=…`, `?etf=1`, `/api/mf/history?code=…&years=5` — funds and ETFs
+- `GET /api/live/quotes?symbols=…`, `/api/live/screen?…` — CSV (or `&format=json`) for Excel
+  Power Query. Answers only on this computer unless `LIVE_LINK_KEY` is set and sent as `&key=`.
+  Check the data sources' terms before you put it on a public host.
 - `POST /api/ai/chat` — `{ messages, model, apiKey }` → `{ text }` (streams with `stream: true`)
 
 Layout:
@@ -432,7 +441,8 @@ terminal. Same data, same `/api` routes, different chrome:
   `MODE` row in `/more`, and `?mode=terminal` switch surfaces either way.
 - **Routes**: `/home` · `/markets` · `/watchlist` · `/brief` ·
   `/notifications` · `/search` · `/research` · `/ai` · `/s/[symbol]` ·
-  `/research/[symbol]` · `/d/[funcId]` (any of the 86 desks bridged to a phone
+  `/holdings` · `/calendar` · `/screener` · `/wire` ·
+  `/research/[symbol]` · `/d/[funcId]` (any desk bridged to a phone
   screen) · `/more`.
 - **PWA**: `src/app/manifest.ts` + hand-rolled `public/sw.js` (network-only
   for `/api/*` — a cached tape would show stale prices as if live), app icons

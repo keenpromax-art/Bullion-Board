@@ -133,12 +133,42 @@ test("bootstrap: 2y par 4.5% gives DF consistent with closed form", () => {
     { tenor: 1, parRate: 0.042, deposit: true },
     { tenor: 2, parRate: 0.045, frequency: 2 },
   ]);
-  assert.equal(curve.length, 4);
   near(curve[1].df, d05, 1e-12, "6m df");
   near(curve[2].df, d1, 1e-12, "1y df");
-  const expected = (1 - 0.0225 * d05 - 0.0225 * d1) / 1.0225;
-  near(curve[3].df, expected, 1e-12, "2y df");
-  near(M.zeroRateFromDf(curve[3].df, 2, "CONTINUOUS"), -Math.log(expected) / 2, 1e-12, "zero rate");
+  // The 1.5y coupon date is not a pillar: par there is 4.35% by interpolation.
+  const d15 = (1 - 0.02175 * (d05 + d1)) / 1.02175;
+  const expected = (1 - 0.0225 * (d05 + d1 + d15)) / 1.0225;
+  const two = curve.find((p) => p.t === 2);
+  near(two.df, expected, 1e-12, "2y df");
+  near(M.zeroRateFromDf(two.df, 2, "CONTINUOUS"), -Math.log(expected) / 2, 1e-12, "zero rate");
+});
+
+test("bootstrap: a flat par curve with sparse pillars gives flat zeros and forwards", () => {
+  const curve = M.bootstrapZeroCurve([0.5, 1, 5, 10, 30].map((tenor) => ({ tenor, parRate: 0.05, frequency: 2 })));
+  for (const z of M.curvePoints(curve, [2, 5, 7, 10, 20, 30], "SEMIANNUAL")) near(z.rate, 0.05, 2e-4, `zero ${z.tenor}Y`);
+  near(M.forwardFromCurve(curve, 5, 10), 2 * Math.log(1.025), 2e-4, "5y5y");
+});
+
+test("bootstrap: par bonds re-price to 100 off the curve", () => {
+  const pillars = [[0.25, 0.0442], [1, 0.0474], [2, 0.0481], [5, 0.0482], [10, 0.0498], [30, 0.0537]];
+  const curve = M.bootstrapZeroCurve(pillars.map(([tenor, parRate]) => ({ tenor, parRate, frequency: 2 })));
+  for (const [t, c] of pillars.filter(([x]) => x > 1)) {
+    let pv = M.interpolate(t, curve, "log");
+    for (let k = 1; k <= t * 2; k++) pv += (c / 2) * M.interpolate(k / 2, curve, "log");
+    near(pv, 1, 1e-9, `${t}Y par bond`);
+  }
+});
+
+test("carry and roll: flat curve rolls zero, upward curve rolls positive", () => {
+  const flat = M.carryRoll([{ tenor: 1, rate: 0.07 }, { tenor: 10, rate: 0.07 }], 5, 0.25, 0.06);
+  near(flat.carry, 0.0025, 1e-12, "carry"); near(flat.roll, 0, 1e-12, "roll");
+  const up = M.carryRoll([{ tenor: 1, rate: 0.06 }, { tenor: 10, rate: 0.08 }], 5, 1, 0.06);
+  assert.ok(up.roll > 0 && up.breakevenBp > 0);
+  assert.ok(Number.isNaN(M.carryRoll([{ tenor: 1, rate: 0.06 }, { tenor: 3, rate: 0.07 }], 5, 1, 0.06).total), "no extrapolation");
+});
+
+test("ECL is unknown, not zero, when no PD/LGD is supplied", () => {
+  assert.ok(Number.isNaN(M.aggregatePortfolio([{ marketValue: 100, weight: 1, modDuration: 1, convexity: 1, dv01: 1, ytm: 0.07, ecl: NaN }]).ecl));
 });
 
 test("implied forward from two discount factors", () => {
@@ -226,6 +256,66 @@ test("ISIN check digit validates Apple and Reliance, rejects a corrupted digit",
   assert.equal(M.validateIsin("US0378331005"), true);
   assert.equal(M.validateIsin("INE002A01018"), true);
   assert.equal(M.validateIsin("INE002A01019"), false);
+});
+
+const CURVE = [[0.25, 0.06], [1, 0.064], [2, 0.066], [5, 0.07], [10, 0.073], [30, 0.077]].map(([tenor, rate]) => ({ tenor, rate }));
+
+test("Nelson-Siegel recovers a smooth curve and sets an outlier aside", () => {
+  const truth = (x) => { const u = x / 3, a = (1 - Math.exp(-u)) / u; return 0.077 - 0.017 * a + 0.004 * (a - Math.exp(-u)); };
+  const pts = [0.6, 1, 2, 3, 4, 5, 7, 10, 14, 20, 30, 40].map((x) => ({ x, y: truth(x) }));
+  pts.push({ x: 6, y: 0.12 });
+  const fit = M.nelsonSiegel(pts);
+  assert.equal(fit.used[12], false); assert.equal(fit.used.filter(Boolean).length, 12);
+  for (const x of [1.5, 6, 25]) near(fit.at(x), truth(x), 3e-4, `fit ${x}`);
+  assert.equal(M.nelsonSiegel(pts.slice(0, 5)), null);
+});
+
+test("horizon return at no shift equals yield x time plus roll", () => {
+  const c = M.carryRoll(CURVE, 5, 0.5, 0.06);
+  near(M.horizonReturn(CURVE, 5, 0.5, 0), c.yield * 0.5 + c.roll, 1e-12, "return");
+  assert.ok(M.horizonReturn(CURVE, 5, 0.5, 50) < M.horizonReturn(CURVE, 5, 0.5, -50));
+});
+
+test("a spread trade nets to zero DV01 and its cushion is carry / DV01", () => {
+  for (const sell of [[2], [2, 10]]) {
+    const t = M.spreadTrade(CURVE, 5, sell, 1e7, 0.25, 0.06);
+    near(t.legs.slice(1).reduce((a, l) => a + l.dv01, 0), t.legs[0].dv01, 1e-6, "dv01");
+    near(t.cushionBp * t.dv01, t.carry, 1e-6, "cushion");
+  }
+  near(M.spreadTrade(CURVE, 5, [2, 10], 1e7, 0.25, 0.06).level, 0.07 - (0.066 + 0.073) / 2, 1e-12, "fly level");
+  assert.equal(M.spreadTrade(CURVE, 50, [2], 1e7, 0.25, 0.06), null);
+});
+
+test("key-rate DV01 buckets add up to the whole", () => {
+  const b = bond({ couponRate: 0.08, issueDate: "2015-06-01", maturityDate: "2040-06-01", frequency: 2, dayCount: "ACT/ACT" });
+  const y = M.ytm(98, b, SETTLE);
+  const sum = M.keyRateDv01([{ label: "x", quantity: 100, price: 98, bond: b }], SETTLE).reduce((a, k) => a + k.dv01, 0);
+  near(sum, M.dv01(M.generateCashflows(b), SETTLE, y, 2, "ACT/ACT"), 1e-9, "sum");
+});
+
+test("tax on coupons lowers the yield kept; zero tax leaves it alone", () => {
+  const b = bond({ couponRate: 0.08, issueDate: "2015-06-01", maturityDate: "2035-06-01", frequency: 2, dayCount: "ACT/ACT" });
+  const dirty = M.dirtyPriceFromYield(M.generateCashflows(b), SETTLE, 0.08, 2, "SEMIANNUAL", "ACT/ACT");
+  near(M.afterTaxYield(b, dirty, SETTLE, 0), 0.08, 1e-9, "no tax");
+  const kept = M.afterTaxYield(b, dirty, SETTLE, 0.3);
+  assert.ok(kept > 0.054 && kept < 0.0575, String(kept));
+  assert.ok(Number.isNaN(M.afterTaxYield({ ...b, couponRate: 0 }, 60, SETTLE, 0.3)));
+});
+
+test("selling at an unchanged yield earns about that yield", () => {
+  const b = bond({ couponRate: 0.08, issueDate: "2015-06-01", maturityDate: "2035-06-01", frequency: 2, dayCount: "ACT/ACT" });
+  const clean = M.cleanPriceFromYield(b, SETTLE, 0.08);
+  near(M.bondHorizon(b, clean, SETTLE, 1, 0.08).total, 0.08, 2e-3, "total");
+  assert.ok(M.bondHorizon(b, clean, SETTLE, 1, 0.09).total < M.bondHorizon(b, clean, SETTLE, 1, 0.07).total);
+  assert.ok(Number.isNaN(M.bondHorizon(b, clean, SETTLE, 50, 0.08).total));
+});
+
+test("implied default rate needs a recovery below one; vol and percentile need a sample", () => {
+  near(M.impliedDefaultRate(0.03, 0.4), 0.05, 1e-12, "rate");
+  assert.ok(Number.isNaN(M.impliedDefaultRate(-0.01, 0.4)), "a negative spread implies no rate");
+  assert.ok(Number.isNaN(M.impliedDefaultRate(0.03, 1)));
+  assert.ok(Number.isNaN(M.dailyVolBp([0.05, 0.051])) && Number.isNaN(M.percentileOf([1, 2], 1)));
+  near(M.dailyVolBp(Array.from({ length: 41 }, (_, i) => 0.05 + (i % 2) * 0.0001)), Math.sqrt(40 / 39), 1e-6, "vol");
 });
 
 test("bad inputs return NaN rather than fabricated numbers", () => {

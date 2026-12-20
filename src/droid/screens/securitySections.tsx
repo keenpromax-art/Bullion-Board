@@ -14,29 +14,11 @@ import { Badge, ErrorState, Note, Skeleton } from "../ui/Pills";
 import { MetricList, SignalRow, StatStrip } from "../ui/Cards";
 import DataTable from "../ui/DataTable";
 import { HBars } from "@/components/charts";
+import type { ChainRow } from "@/lib/ochain";
+import { STMT_LINES, isQuarterly, stmtChange, stmtRow, vendorUnit, type StmtLine, type StmtPayload, type StmtTable } from "../lib/statements";
+import { useRouter } from "next/navigation";
 
 // ---------------------------------------------------------------- types
-
-interface YFTableLike {
-  periods: string[];
-  rows: Array<{ label: string; values: (number | null)[]; raw?: string[] }>;
-}
-
-interface StmtResp {
-  symbol: string;
-  name?: string;
-  unit?: string;
-  currency?: string;
-  currencySymbol?: string;
-  source?: string;
-  marketCapCr?: number | null;
-  pl?: YFTableLike | null;
-  bs?: YFTableLike | null;
-  cf?: YFTableLike | null;
-  sh?: YFTableLike | null;
-  qtr?: YFTableLike | null;
-  rat?: YFTableLike | null;
-}
 
 interface EstResp {
   symbol: string;
@@ -82,21 +64,11 @@ interface ChainResp {
   underlying?: number;
   timestamp?: string;
   count?: number;
-  rows?: Array<{ strike: number; ceOI: number; peOI: number; ceLTP: number; peLTP: number; ceIV: number; peIV: number }>;
+  rows?: ChainRow[];
   error?: string;
 }
 
 const dash = "—";
-
-function pick(rows: YFTableLike["rows"] | null | undefined, re: RegExp) {
-  return rows?.find((r) => re.test(r.label)) ?? null;
-}
-
-function lastNum(r: YFTableLike["rows"][number] | null): number | null {
-  if (!r) return null;
-  const v = r.values[r.values.length - 1];
-  return typeof v === "number" && isFinite(v) ? v : null;
-}
 
 /** Yahoo reports earnings dates in seconds (occasionally ms) — never guess. */
 function fmtEarn(v: number | null | undefined): string {
@@ -155,122 +127,98 @@ export function TechSection({ snap, beta }: { snap: TechSnapshot; beta?: number 
 
 // ---------------------------------------------------------- FUNDAMENTALS
 
+const LINE_NAME: Record<StmtLine, string> = {
+  revenue: "REVENUE", income: "TOTAL INCOME", expenses: "EXPENSES", operating: "OPERATING PROFIT", interest: "INTEREST",
+  pretax: "PROFIT BEFORE TAX", net: "NET PROFIT", eps: "EPS", ebitda: "EBITDA",
+};
+
+function ProfitTable({ table, caption, note }: { table: StmtTable; caption: string; note: string }) {
+  const rows = STMT_LINES.map((k) => ({ k, row: stmtRow(table, k) })).filter((x) => x.row);
+  if (!rows.length) return null;
+  return (
+    <DataTable
+      caption={caption}
+      head={["METRIC", ...table.periods]}
+      rows={rows.map(({ k, row }) => [LINE_NAME[k], ...row!.values])}
+      stacked={rows.map(({ k, row }) => {
+        const v = row!.values[row!.values.length - 1];
+        return { label: LINE_NAME[k], value: typeof v === "number" ? num(v, k === "eps" ? 2 : 0) : dash };
+      })}
+      note={note}
+    />
+  );
+}
+
 export function FundamentalsSection({ symbol }: { symbol: string }) {
-  const st = useApi<StmtResp>(`/api/statements?symbol=${encodeURIComponent(symbol)}`);
+  // Two sources, side by side. The vendor's years answer at once. The company's
+  // own filings take about 20 seconds the first time and, for Indian listings,
+  // are quarters, so they add a section and never replace the years.
+  const url = `/api/statements?symbol=${encodeURIComponent(symbol)}`;
+  const years = useApi<StmtPayload>(`${url}&source=yahoo`);
+  const filed = useApi<StmtPayload>(url);
+  const retry = () => { years.refresh(); filed.refresh(); };
 
-  const p = st.data;
-  const cur = p?.currencySymbol ?? p?.currency ?? "₹";
+  const y = years.data;
+  const f = filed.data?.source === "filings" ? filed.data : null;
+  const p = y ?? filed.data;
+  if (!p && (years.loading || filed.loading)) return <Skeleton rows={5} height={64} />;
+  if (!p) return <ErrorState what="STATEMENTS" retry={retry} detail={years.error ?? filed.error ?? ""} />;
+  if (!p.pl && !p.sh)
+    return <ErrorState what="STATEMENTS" retry={retry} detail="NO INCOME STATEMENT FOR THIS SYMBOL — NOTHING IS INVENTED." />;
 
-  const growth = useMemo(() => {
-    if (!p?.pl?.rows) return [];
-    const rev = pick(p.pl.rows, /revenue|total revenue|sales/i);
-    const net = pick(p.pl.rows, /net income|profit after tax|^profit/i);
-    const op = pick(p.pl.rows, /operating income|operating profit|ebit$/i);
-    const out: Array<{ label: string; value: number | null; term?: string }> = [];
-    const yoy = (r: YFTableLike["rows"][number] | null) => {
-      if (!r) return null;
-      const v = r.values.filter((x): x is number => typeof x === "number" && isFinite(x));
-      if (v.length < 2 || !v[v.length - 2]) return null;
-      return ((v[v.length - 1] - v[v.length - 2]) / Math.abs(v[v.length - 2])) * 100;
-    };
-    out.push({ label: "REVENUE GROWTH (YoY)", value: yoy(rev), term: "REVENUE GROWTH" });
-    out.push({ label: "OPERATING PROFIT GROWTH (YoY)", value: yoy(op) });
-    out.push({ label: "NET PROFIT GROWTH (YoY)", value: yoy(net), term: "EARNINGS GROWTH" });
-    return out;
-  }, [p]);
-
-  const plRows = useMemo(() => {
-    if (!p?.pl?.rows) return [];
-    const wanted = [
-      /revenue|total revenue|sales/i,
-      /total expenses|cost of revenue|cost of goods/i,
-      /operating income|operating profit/i,
-      /interest expense/i,
-      /pretax income|profit before tax/i,
-      /net income|profit after tax|^profit$/i,
-      /basic eps|diluted eps/i,
-      /ebitda/i,
-    ];
-    const out: YFTableLike["rows"] = [];
-    for (const re of wanted) {
-      const r = pick(p.pl.rows, re);
-      if (r && !out.includes(r)) out.push(r);
-    }
-    return out;
-  }, [p]);
-
-  const shRows = p?.sh?.rows ?? [];
-  const shPeriods = p?.sh?.periods ?? [];
-
-  if (st.loading && !st.data) return <Skeleton rows={5} height={64} />;
-  if (st.error && !st.data)
-    return <ErrorState what="STATEMENTS" retry={st.refresh} detail={st.error} />;
-  if (!p || (!p.pl && !p.sh))
-    return <ErrorState what="STATEMENTS" retry={st.refresh} detail="NO INCOME STATEMENT FOR THIS SYMBOL — NOTHING IS INVENTED." />;
+  const annual = y?.pl ?? (f && !isQuarterly(f.pl) ? f.pl : null);
+  const unit = y ? vendorUnit(y) : p.unit ?? "REPORTED UNITS";
+  const growth = (["revenue", "operating", "net"] as const).map((k) => ({ k, v: stmtChange(stmtRow(annual, k)) }));
+  const term = { revenue: "REVENUE GROWTH", operating: undefined, net: "EARNINGS GROWTH" };
+  const filedQ = f && isQuarterly(f.pl);
 
   return (
     <div>
       <StatStrip
         cells={[
-          { label: "MARKET CAP", value: p.marketCapCr != null ? `₹${cr(p.marketCapCr)}` : dash },
-          { label: "UNIT", value: (p.unit ?? "").replace("₹ ", "₹") || dash, sub: "FINANCIALS" },
-          { label: "LATEST FY", value: p.pl?.periods?.[p.pl.periods.length - 1] ?? dash },
+          { label: "MARKET CAP", value: p.marketCapCr != null ? (p.indian ? `₹${num(p.marketCapCr, 0)} CR` : `${p.currency ?? ""} ${num(p.marketCapCr, 0)} M`) : dash },
+          { label: "LATEST YEAR", value: annual?.periods[annual.periods.length - 1] ?? dash },
+          { label: "LATEST QUARTER", value: filedQ ? f.pl!.periods[f.pl!.periods.length - 1] : filed.loading ? "READING" : dash },
         ]}
       />
 
-      {growth.length ? (
+      {annual ? (
         <MetricList
-          title="GROWTH (LATEST vs PRIOR)"
-          rows={growth.map((g) => ({
-            label: g.label,
-            value: g.value !== null ? pct(g.value, 1, true) : dash,
-            term: g.term,
-            tone: g.value ?? undefined,
-          }))}
+          title="GROWTH · LATEST YEAR vs PRIOR"
+          rows={growth.map(({ k, v }) => ({ label: LINE_NAME[k], value: v !== null ? pct(v, 1, true) : dash, term: term[k], tone: v ?? undefined }))}
         />
       ) : null}
 
-      {plRows.length ? (
-        <DataTable
-          caption={`P&L · ${p.unit ?? "REPORTED UNITS"}`}
-          head={["METRIC", ...(p.pl?.periods ?? [])]}
-          rows={plRows.map((r) => [r.label, ...r.values])}
-          stacked={plRows.map((r) => ({ label: r.label, value: lastNum(r) !== null ? `${cur} ${num(lastNum(r), 1)}` : dash }))}
-          note={`SOURCE: ${p.source ?? "FUNDAMENTALS FEED"} · PERIODS AS REPORTED. ${dash} = NOT REPORTED.`}
+      {annual ? <ProfitTable table={annual} caption={`PROFIT AND LOSS, YEARS · ${unit}`} note={`SOURCE: ${y ? "YAHOO" : "COMPANY FILINGS"} · ${dash} = NOT REPORTED.`} /> : null}
+
+      {f?.pl ? (
+        <ProfitTable
+          table={f.pl}
+          caption={`PROFIT AND LOSS, ${filedQ ? "QUARTERS" : "YEARS"} · ${f.unit ?? "REPORTED UNITS"}`}
+          note={`SOURCE: THE COMPANY'S OWN FILINGS.${stmtRow(f.pl, "net") ? "" : " THIS FILING FORMAT DOES NOT GIVE A NET PROFIT LINE WE CAN READ."}`}
         />
+      ) : (
+        <Note>{filed.loading ? "READING THE COMPANY'S OWN FILINGS. THE FIRST READ TAKES ABOUT 20 SECONDS." : "THE COMPANY'S OWN FILINGS COULD NOT BE READ."}</Note>
+      )}
+
+      {y?.bs ? (
+        <DataTable caption="BALANCE SHEET, YEARS" head={["METRIC", ...y.bs.periods]} rows={y.bs.rows.slice(0, 12).map((r) => [r.label, ...r.values])} note={`UNIT: ${unit}. SHARE COUNTS ARE PLAIN NUMBERS.`} />
       ) : null}
 
-      {p.bs ? (
-        <DataTable
-          caption="BALANCE SHEET"
-          head={["METRIC", ...(p.bs.periods ?? [])]}
-          rows={(p.bs.rows ?? []).slice(0, 12).map((r) => [r.label, ...r.values])}
-          note={`UNIT: ${p.unit ?? "AS REPORTED"}`}
-        />
+      {y?.cf ? (
+        <DataTable caption="CASH FLOW, YEARS" head={["METRIC", ...y.cf.periods]} rows={y.cf.rows.slice(0, 10).map((r) => [r.label, ...r.values])} note={`UNIT: ${unit}`} />
       ) : null}
 
-      {p.cf ? (
-        <DataTable
-          caption="CASH FLOW"
-          head={["METRIC", ...(p.cf.periods ?? [])]}
-          rows={(p.cf.rows ?? []).slice(0, 10).map((r) => [r.label, ...r.values])}
-          note={`UNIT: ${p.unit ?? "AS REPORTED"}`}
-        />
-      ) : null}
-
-      {shRows.length ? (
+      {p.sh?.rows.length ? (
         <DataTable
           caption="SHAREHOLDING"
-          head={["HOLDER", ...shPeriods]}
-          rows={shRows.map((r) => [r.label, ...r.values.map((v) => (typeof v === "number" ? `${v.toFixed(2)}%` : v))])}
+          head={["HOLDER", ...p.sh.periods]}
+          rows={p.sh.rows.map((r) => [r.label, ...r.values.map((v) => (typeof v !== "number" ? v : /shareholders/i.test(r.label) ? num(v, 0) : `${v.toFixed(2)}%`))])}
           note="SOURCE: SCREENER.IN HOLDINGS — INDIAN LISTINGS ONLY."
         />
       ) : null}
 
-      <Note>
-        FINANCIALS ARE AS REPORTED BY THE FUNDAMENTALS FEED · {p.symbol}. GROWTH IS PLAIN
-        YEAR-OVER-YEAR ARITHMETIC ON REPORTED FIGURES. NOT ADVICE.
-      </Note>
+      <Note>GROWTH IS PLAIN ARITHMETIC ON REPORTED YEARS. NOT ADVICE.</Note>
     </div>
   );
 }
@@ -285,7 +233,7 @@ export function ValuationSection({ company, symbol }: { company: CompanyResp | n
   const fin = company?.profile?.financials;
 
   const valRows = [
-    { label: "MARKET CAP", value: d?.mktCap != null ? `₹${cr(d.mktCap)}` : v?.mktCap != null ? num(v.mktCap, 0) : dash, term: "MARKET CAP" },
+    { label: "MARKET CAP", value: d?.mktCap != null ? cr(d.mktCap) : v?.mktCap != null ? num(v.mktCap, 0) : dash, term: "MARKET CAP" },
     { label: "TRAILING P/E", value: num(d?.trailPE ?? v?.trailPE, 1), term: "P/E RATIO" },
     { label: "FORWARD P/E", value: num(v?.fwdPE, 1), term: "FORWARD P/E" },
     { label: "PEG RATIO", value: num(v?.peg, 2), term: "PEG RATIO" },
@@ -343,6 +291,7 @@ export function ValuationSection({ company, symbol }: { company: CompanyResp | n
         {e?.surprise?.length ? (
           <DataTable
             caption="EARNINGS SURPRISE"
+            desk="112"
             head={["QUARTER", "ACTUAL", "ESTIMATE"]}
             rows={e.surprise.slice(0, 6).map((s) => [s.quarter ?? "—", s.epsActual ?? null, s.epsEstimate ?? null])}
           />
@@ -377,8 +326,70 @@ function maxPain(rows: ChainResp["rows"]): number | null {
   return best;
 }
 
+export const INDEX_CHAINS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"];
+const CHAIN_NAME: Record<string, string> = { "^NSEI": "NIFTY", "^NSEBANK": "BANKNIFTY" };
+/** The name NSE lists a contract under. */
+const chainSym = (s: string) => CHAIN_NAME[s.toUpperCase()] ?? s.toUpperCase().replace(/\.(NS|BO)$/, "");
+
+const VIEWS = {
+  oi: { label: "OPEN INTEREST", head: "OI", of: (r: ChainRow) => [r.ceOI, r.peOI], fmt: (v: number) => num(v, 0) },
+  chg: { label: "OI CHANGE", head: "OI CHG", of: (r: ChainRow) => [r.ceChgOI, r.peChgOI], fmt: (v: number) => `${v > 0 ? "+" : ""}${num(v, 0)}` },
+  iv: { label: "IV", head: "IV %", of: (r: ChainRow) => [r.ceIV, r.peIV], fmt: (v: number) => (v > 0 ? v.toFixed(1) : dash) },
+} as const;
+
+/** Strikes down the middle, calls left, puts right, sized to fit a phone. */
+function ChainLadder({ rows, atm }: { rows: ChainRow[]; atm: number | null }) {
+  const [view, setView] = useState<keyof typeof VIEWS>("oi");
+  const [all, setAll] = useState(false);
+  const v = VIEWS[view];
+  const at = Math.max(0, rows.findIndex((r) => r.strike === atm));
+  const shown = all ? rows : rows.slice(Math.max(0, at - 10), at + 11);
+  const max = Math.max(1, ...shown.flatMap((r) => v.of(r).map(Math.abs)));
+  const side = (val: number, ltp: number, put: boolean) => {
+    const cells = [
+      <span key="v" className="dx-lad-v">
+        <i style={{ width: `${(Math.abs(val) / max) * 100}%` }} data-neg={val < 0 ? "" : undefined} />
+        <b>{v.fmt(val)}</b>
+      </span>,
+      <span key="p" className="dx-lad-p">{ltp > 0 ? num(ltp, ltp >= 1000 ? 0 : 1) : dash}</span>,
+    ];
+    return put ? cells.reverse() : cells;
+  };
+  return (
+    <>
+      <div className="dx-pills" role="tablist" aria-label="Ladder column" style={{ marginTop: 12 }}>
+        {(Object.keys(VIEWS) as Array<keyof typeof VIEWS>).map((k) => (
+          <button key={k} role="tab" aria-selected={k === view} className={`dx-pill${k === view ? " dx-on" : ""}`} onClick={() => setView(k)}>{VIEWS[k].label}</button>
+        ))}
+      </div>
+      <div className="dx-ladder">
+        <div className="dx-lad-head"><span>CALL {v.head}</span><span>PRICE</span><span>STRIKE</span><span>PRICE</span><span>PUT {v.head}</span></div>
+        {shown.map((r) => {
+          const [c, p] = v.of(r);
+          return (
+            <div key={r.strike} className={`dx-lad-row${r.strike === atm ? " dx-atm" : ""}`}>
+              {side(c, r.ceLTP, false)}
+              <strong>{num(r.strike, r.strike % 1 ? 1 : 0)}</strong>
+              {side(p, r.peLTP, true)}
+            </div>
+          );
+        })}
+      </div>
+      {rows.length > shown.length || all ? (
+        <button className="dx-btn dx-ghost" style={{ width: "100%", marginTop: 8 }} onClick={() => setAll(!all)}>
+          {all ? "SHOW STRIKES NEAR SPOT" : `SHOW ALL ${rows.length} STRIKES`}
+        </button>
+      ) : null}
+      <Note>OPEN INTEREST IS IN CONTRACTS. THE HIGHLIGHTED ROW IS THE STRIKE NEAREST SPOT. PRICES ARE LAST TRADED, NOT QUOTES.</Note>
+    </>
+  );
+}
+
 export function OptionsSection({ symbol, price }: { symbol: string; price: number | null }) {
-  const exp = useApi<ExpiryResp>(`/api/ochain/expiry?symbol=${encodeURIComponent(symbol.toUpperCase().replace(/\.(NS|BO)$/, ""))}`);
+  const router = useRouter();
+  const name = chainSym(symbol);
+  const mode = INDEX_CHAINS.includes(name) ? "Index" : "Stock";
+  const exp = useApi<ExpiryResp>(`/api/ochain/expiry?symbol=${encodeURIComponent(name)}`);
   const [expiry, setExpiry] = useState<string | null>(null);
   const expiries = exp.data?.expiries ?? [];
 
@@ -387,7 +398,7 @@ export function OptionsSection({ symbol, price }: { symbol: string; price: numbe
   }, [expiries.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chain = useApi<ChainResp>(
-    expiry ? `/api/ochain/chain?symbol=${encodeURIComponent(symbol.toUpperCase().replace(/\.(NS|BO)$/, ""))}&expiry=${encodeURIComponent(expiry)}` : "",
+    expiry ? `/api/ochain/chain?symbol=${encodeURIComponent(name)}&expiry=${encodeURIComponent(expiry)}&mode=${mode}` : "",
     !!expiry
   );
 
@@ -425,7 +436,7 @@ export function OptionsSection({ symbol, price }: { symbol: string; price: numbe
           {symbol} IS NOT AN NSE CONTRACT, SO NO CHAIN EXISTS FOR IT. THE F&O STRATEGY DESKS
           STILL WORK.
         </div>
-        <button className="dx-btn" onClick={() => (window.location.href = "/d/110")}>OPEN OPTION CHAIN DESK</button>
+        <button className="dx-btn" onClick={() => router.push("/chain")}>OPEN THE NIFTY CHAIN</button>
       </div>
     );
   }
@@ -467,6 +478,8 @@ export function OptionsSection({ symbol, price }: { symbol: string; price: numbe
         />
       ) : null}
 
+      {stats ? <ChainLadder rows={rows} atm={stats.atmStrike} /> : null}
+
       {stats ? (
         <MetricList
           title="CHAIN ARITHMETIC"
@@ -485,10 +498,8 @@ export function OptionsSection({ symbol, price }: { symbol: string; price: numbe
       ) : null}
 
       <div className="dx-inline" style={{ marginTop: 10 }}>
-        <button className="dx-btn" onClick={() => (window.location.href = `/d/110?symbol=${encodeURIComponent(symbol)}`)}>
-          FULL CHAIN DESK →
-        </button>
-        <button className="dx-btn dx-ghost" onClick={() => (window.location.href = "/d/113")}>GAMMA EXPOSURE</button>
+        <button className="dx-btn dx-ghost" onClick={chain.refresh}>{chain.loading ? "LOADING…" : "⟳ REFRESH"}</button>
+        <button className="dx-btn dx-ghost" onClick={() => router.push(`/d/110?symbol=${encodeURIComponent(name)}`)}>SIGNAL DESK</button>
       </div>
 
       <Note>
@@ -512,7 +523,7 @@ export function NewsSection({ symbol }: { symbol: string }) {
         <Badge kind="down">BEAR {news.data?.bear ?? 0}</Badge>
         <Badge kind="mute">TOTAL {news.data?.count ?? 0}</Badge>
         <span className="dx-spacer" />
-        <button className="dx-btn dx-ghost" style={{ minHeight: 28, fontSize: 10 }} onClick={news.refresh}>
+        <button className="dx-btn dx-ghost" onClick={news.refresh}>
           ⟳ REFRESH
         </button>
       </div>

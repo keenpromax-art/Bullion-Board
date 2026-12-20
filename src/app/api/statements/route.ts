@@ -257,6 +257,8 @@ export async function GET(req: NextRequest) {
       filingsUnit: f?.annual?.unit ?? null,
       currency,
       currencySymbol: curSym,
+      // The vendor's own reporting currency, which can differ from the listing's.
+      vendorCurrency: pl.currency ?? null,
       indian,
       source: sourceName,
       sourceDetail:

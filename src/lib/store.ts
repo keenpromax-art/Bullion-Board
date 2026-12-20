@@ -5,19 +5,14 @@
 import type { Note } from "./types";
 import { DEFAULT_TARGET_KEY } from "./opening";
 import { DEFAULT_TICKER } from "./watchlist";
+import { normalizeAlerts, type Alert } from "./alerts";
 
-export interface Position { id: number; symbol: string; qty: number; avg: number }
-export interface Alert {
-  id: number; symbol: string; cond: "above" | "below"; price: number;
-  active: boolean; triggered: boolean; created: string;
-}
 
 const K = {
   ticker: "iss.activeTicker",
   watchlist: "iss.watchlist",
   favorites: "iss.favorites",
   portfolio: "iss.portfolio",
-  positions: "iss.positions",
   alerts: "iss.alerts",
   notes: "iss.notes",
   orKey: "iss.openrouter.key",
@@ -147,14 +142,8 @@ export const store = {
   setPortfolio(p: string[]): void {
     write(K.portfolio, p);
   },
-  getPositions(): Position[] {
-    return read<Position[]>(K.positions, []);
-  },
-  setPositions(p: Position[]): void {
-    write(K.positions, p);
-  },
   getAlerts(): Alert[] {
-    return read<Alert[]>(K.alerts, []);
+    return normalizeAlerts(read<unknown>(K.alerts, []));
   },
   setAlerts(a: Alert[]): void {
     write(K.alerts, a);
@@ -164,6 +153,7 @@ export const store = {
   },
   setNotes(n: Note[]): void {
     write(K.notes, n);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("bb:notes"));
   },
   getORKey(): string {
     return read<string>(K.orKey, "");

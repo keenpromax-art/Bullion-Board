@@ -5,10 +5,11 @@ import { PSEUDO_DESKS } from "@/lib/terminal/functionKeyMap";
 import { MODULE_MAP } from "@/lib/modules";
 import { funcCode } from "@/lib/terminal";
 import { store } from "@/lib/store";
-import type { PanelSpec } from "@/lib/terminal/workspaceStore";
+import { LINK_GROUPS, type LinkGroup, type PanelSpec } from "@/lib/terminal/workspaceStore";
 import { parseTerminalCommand, resolveFuncId, suggestSymbols } from "@/lib/terminal/commandParser";
 import { WATCHLIST } from "@/lib/watchlist";
 import DeskRenderer, { SYMBOL_LESS } from "./DeskRenderer";
+import { ExportMenu } from "@/components/ExportKit";
 
 export function panelTitle(p: PanelSpec): string {
   if (PSEUDO_DESKS[p.funcId]) return PSEUDO_DESKS[p.funcId].label;
@@ -99,6 +100,7 @@ export default function Panel({
     try { return store.isFavorite(spec.funcId); } catch { return false; }
   });
   const menuRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const miniRef = useRef<HTMLInputElement>(null);
   // Company autofill for the mini editor (SYM FNC): live Yahoo-backed
   // lookup on the first token, same source as the page command bar.
@@ -196,7 +198,7 @@ export default function Panel({
 
   function applyMini() {
     const p = parseTerminalCommand(mini);
-    if (!p.funcId && !p.ticker && p.unknown) {
+    if (!p.funcId && !p.ticker && p.group === null && p.unknown) {
       setMiniErr(`UNKNOWN “${p.unknown}” — TRY: TICKER FNC`);
       return;
     }
@@ -207,10 +209,29 @@ export default function Panel({
       funcId: p.funcId ?? spec.funcId,
       symbol: p.ticker ?? spec.symbol,
       task: null,
+      group: p.group === null ? spec.group : p.group || null,
     });
   }
 
   const title = panelTitle(spec);
+
+  function setGroup(g: LinkGroup | null) {
+    onChange({ ...spec, group: g });
+  }
+  // Header chip: click steps OFF → 1 → 2 → 3 → 4 → OFF.
+  function cycleGroup() {
+    const i = spec.group ? LINK_GROUPS.indexOf(spec.group) + 1 : 0;
+    setGroup(LINK_GROUPS[i] ?? null);
+  }
+
+  // Desks with no security of their own (news wires, macro, bond desks) must
+  // not reload every time the group moves, so a linked one keeps the symbol it
+  // was opened with. The live symbol stays in the spec for the next function.
+  const pinned = useRef({ funcId: spec.funcId, symbol: spec.symbol });
+  if (pinned.current.funcId !== spec.funcId || !spec.group || !SYMBOL_LESS.has(spec.funcId)) {
+    pinned.current = { funcId: spec.funcId, symbol: spec.symbol };
+  }
+  const deskSymbol = pinned.current.symbol;
 
   function toggleFav() {
     try {
@@ -255,6 +276,15 @@ export default function Panel({
           </>
         ) : null}
         <span className="term-panel-sp" />
+        <button
+          className={`term-icon link${spec.group ? " active" : ""}`}
+          title={spec.group ? `LINKED · GROUP ${spec.group} — CLICK FOR NEXT GROUP` : "LINK PANEL — SHARE ONE SECURITY WITH A GROUP"}
+          aria-label={spec.group ? `Linked to group ${spec.group}. Change group` : "Link panel to a group"}
+          onClick={(e) => { e.stopPropagation(); onFocus(); cycleGroup(); }}
+        >{spec.group ? `G${spec.group}` : "⛓"}</button>
+        {spec.funcId !== "DIR" && (
+          <ExportMenu desk={spec.funcId} title={spec.symbol && !SYMBOL_LESS.has(spec.funcId) ? `${spec.symbol} ${title}` : title} root={() => bodyRef.current} className="term-icon" />
+        )}
         {spec.funcId !== "DIR" && (
           <button className="term-icon" title="Back to directory (DIR)" aria-label="Back to directory" onClick={(e) => { e.stopPropagation(); onFocus(); onChange({ ...spec, funcId: "DIR", task: null }); }}>⌂</button>
         )}
@@ -274,6 +304,13 @@ export default function Panel({
             <button role="menuitem" onClick={() => { setMenu(false); onChange({ ...spec, funcId: "DIR", task: null }); }}>⌂ BACK TO MENU (DIR)</button>
             <button role="menuitem" onClick={() => { setMenu(false); toggleFav(); }}>{isFav ? "★ REMOVE FROM FAVORITES" : "☆ MAKE FAVORITE TILE"}</button>
             <button role="menuitem" onClick={() => { setMenu(false); onDuplicate(); }}>⧉ DUPLICATE PANEL</button>
+            <div className="term-menu-row" role="group" aria-label="Link group">
+              <span>⛓ LINK GROUP</span>
+              {LINK_GROUPS.map((g) => (
+                <button key={g} role="menuitemradio" aria-checked={spec.group === g} className={spec.group === g ? "on" : ""} onClick={() => { setMenu(false); setGroup(g); }}>{g}</button>
+              ))}
+              <button role="menuitemradio" aria-checked={!spec.group} className={!spec.group ? "on" : ""} onClick={() => { setMenu(false); setGroup(null); }}>OFF</button>
+            </div>
             <button role="menuitem" onClick={() => { setMenu(false); setEditing(true); }}>✎ CHANGE FUNCTION…</button>
             <button role="menuitem" onClick={() => { setMenu(false); onFocus(); onChange({ ...spec, funcId: "SET", task: null }); }}>⚙ OPEN SETTINGS DESK (SET)</button>
             <button role="menuitem" onClick={() => { setMenu(false); onDetach(); }}>⇪ DETACH TO NEW PANEL</button>
@@ -350,11 +387,11 @@ export default function Panel({
       )}
       {miniErr && <div className="term-mini-err" role="alert">{miniErr}</div>}
       {showNumber && <div className="term-expose" aria-hidden>{index + 1}</div>}
-      <div className="term-panel-body">
+      <div className="term-panel-body" ref={bodyRef}>
         <div className="desk-fill">
-          <PanelErrorBoundary key={`${spec.funcId}|${spec.symbol}|${spec.task ?? ""}`} label={title}>
+          <PanelErrorBoundary key={`${spec.funcId}|${deskSymbol}|${spec.task ?? ""}`} label={title}>
             <DeskRenderer
-              funcId={spec.funcId} symbol={spec.symbol} task={spec.task}
+              funcId={spec.funcId} symbol={deskSymbol} task={spec.task}
               onOpen={(f, s) => onChange({ ...spec, funcId: f, symbol: s, task: null })}
               onExpand={() => onChange({ ...spec, task: null })}
               onOpenNew={onOpenNew ? (f, s) => onOpenNew(f, s) : undefined}

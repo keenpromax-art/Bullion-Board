@@ -3,7 +3,7 @@
 // Swipeable tab strip (spec §7): horizontal pan on the CONTENT changes tabs,
 // the strip itself scrolls natively. Rubber-banded, threshold 60px.
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 export interface TabDef {
   id: string;
@@ -25,8 +25,40 @@ export default function SwipeTabs({
 }) {
   const idx = Math.max(0, tabs.findIndex((t) => t.id === value));
   const paneRef = useRef<HTMLDivElement>(null);
-  const st = useRef({ x: 0, y: 0, dx: 0, lock: null as null | "h" | "v", id: 0 });
-  const [dx, setDx] = useState(0);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const st = useRef({ x: 0, y: 0, dx: 0, t: 0, lock: null as null | "h" | "v", id: 0 });
+  const shown = useRef(idx);
+
+  // On a change: bring the tab into the strip, start the new section at its top,
+  // and slide it in from the side it came from.
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    const tab = strip?.children[idx] as HTMLElement | undefined;
+    const from = shown.current;
+    shown.current = idx;
+    if (strip && tab) {
+      strip.scrollTo({ left: tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2, behavior: from === idx ? "auto" : "smooth" });
+    }
+    const pane = paneRef.current;
+    if (from === idx || !pane || !strip) return;
+    const gap = pane.getBoundingClientRect().top - strip.getBoundingClientRect().bottom;
+    if (gap < 0) window.scrollBy({ top: gap, behavior: "instant" });
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches || pane.closest('[data-lite="1"]');
+    if (!still) {
+      pane.animate(
+        [{ transform: `translateX(${idx > from ? 28 : -28}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }],
+        { duration: 170, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" }
+      );
+    }
+  }, [idx]);
+
+  // Moves the pane directly: no React work per finger movement.
+  const drag = (dx: number, settle = false) => {
+    const el = paneRef.current;
+    if (!el) return;
+    el.style.transition = settle ? "transform 0.16s ease-out" : "none";
+    el.style.transform = dx ? `translateX(${dx}px)` : "";
+  };
 
   const go = useCallback(
     (dir: 1 | -1) => {
@@ -39,8 +71,12 @@ export default function SwipeTabs({
 
   const down = (e: React.PointerEvent) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    st.current = { x: e.clientX, y: e.clientY, dx: 0, lock: null, id: e.pointerId };
-    setDx(0);
+    // Charts, inputs and anything that scrolls sideways keep their own gesture.
+    for (let el = e.target as HTMLElement | null; el && el !== e.currentTarget; el = el.parentElement) {
+      if (el.matches(".dx-chart, input, textarea, select")) return;
+      if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return;
+    }
+    st.current = { x: e.clientX, y: e.clientY, dx: 0, t: e.timeStamp, lock: null, id: e.pointerId };
   };
 
   const move = (e: React.PointerEvent) => {
@@ -65,21 +101,24 @@ export default function SwipeTabs({
     const atStart = idx === 0 && rawX > 0;
     const atEnd = idx === tabs.length - 1 && rawX < 0;
     s.dx = atStart || atEnd ? rawX * 0.25 : rawX;
-    setDx(s.dx);
+    drag(s.dx);
   };
 
-  const up = () => {
-    const s = st.current;
-    const fired = s.dx;
-    st.current = { x: 0, y: 0, dx: 0, lock: null, id: 0 };
-    setDx(0);
-    if (Math.abs(fired) >= 60) go(fired < 0 ? 1 : -1);
+  const up = (e: React.PointerEvent) => {
+    const { dx, t, lock } = st.current;
+    st.current = { x: 0, y: 0, dx: 0, t: 0, lock: null, id: 0 };
+    if (lock !== "h") return;
+    const flick = Math.abs(dx) > 24 && Math.abs(dx) / Math.max(1, e.timeStamp - t) > 0.5;
+    const dir = dx < 0 ? 1 : -1;
+    const turn = e.type !== "pointercancel" && (Math.abs(dx) >= 60 || flick) && !!tabs[idx + dir];
+    drag(0, !turn);
+    if (turn) go(dir);
   };
 
   return (
-    <div>
+    <div className="dx-tabwrap">
       <div className="dx-tabs">
-        <div className="dx-tabs-strip" role="tablist">
+        <div ref={stripRef} className="dx-tabs-strip" role="tablist">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -97,11 +136,6 @@ export default function SwipeTabs({
       <div
         ref={paneRef}
         className="dx-tabpane"
-        style={
-          dx
-            ? { transform: `translateX(${dx}px)`, opacity: 1 - Math.min(0.25, Math.abs(dx) / 600) }
-            : undefined
-        }
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}

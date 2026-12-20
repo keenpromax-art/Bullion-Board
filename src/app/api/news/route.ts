@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNews, type NewsFeed } from "@/lib/news";
+import { newsTagger } from "@/lib/newsTagsServer";
 import { normalizeTicker } from "@/lib/utils";
 
 const FEEDS: NewsFeed[] = ["company", "wire", "finshots", "nbfc", "mint", "editorials"];
@@ -11,7 +12,8 @@ export async function GET(req: NextRequest) {
   const f = FEEDS.includes(feed) ? feed : "company";
   const q = (sp.get("q") || "").trim().slice(0, 80);
   try {
-    const { items, sources, legs, collapsed, stale, irrelevant } = await getNews(symbol, f, q || undefined);
+    const [{ items: raw, sources, legs, collapsed, stale, irrelevant }, tag] = await Promise.all([getNews(symbol, f, q || undefined), newsTagger()]);
+    const items = raw.map((i) => ({ ...i, tickers: tag ? tag(i.title) : [] }));
     const bull = items.filter((i) => i.label === "BULL").length;
     const bear = items.filter((i) => i.label === "BEAR").length;
     // Per-leg health travels with the payload. A wire that silently drops a
@@ -26,6 +28,7 @@ export async function GET(req: NextRequest) {
       neut: items.length - bull - bear,
       sources,
       items,
+      tagged: tag !== null,
       diagnostics: {
         legs,
         publishersLive: pubLegs.filter((l) => l.ok && l.items > 0).length,

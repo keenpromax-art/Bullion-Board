@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
 import OpenInWorkspace from "@/components/terminal/OpenInWorkspace";
 import { store } from "@/lib/store";
+import { ExportButton } from "@/components/ExportKit";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 
 interface MRow {
@@ -104,21 +105,6 @@ interface CalRow {
   date: string; inDays: number; timeET: string; timeIST: string;
   event: string; group: string; imp: string; period: string;
   prior: string; actual: string; series: string; release: string; statik?: boolean;
-}
-
-function downloadCalCSV(name: string, rows: CalRow[]) {
-  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const csv = [["DATE", "IN_DAYS", "TIME_ET", "TIME_IST", "EVENT", "PERIOD", "PRIOR", "ACTUAL", "IMP", "GROUP", "SERIES"],
-    ...rows.map((r) => [r.date, String(r.inDays), r.timeET, r.timeIST, r.event, r.period, r.prior, r.actual, r.imp, r.group, r.series])]
-    .map((r) => r.map(esc).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // Terminal ECO-style agenda: FRED official release dates + prior/actual.
@@ -238,7 +224,11 @@ function EcoCalendar() {
           placeholder="<NARROW> (E.G. CPI)" style={{ maxWidth: 220 }} spellCheck={false} autoComplete="off"
         />
         {(upF.length > 0 || recF.length > 0) && (
-          <button className="ghost" onClick={() => downloadCalCSV("eco-calendar.csv", [...upF, ...recF])}>↓ CSV</button>
+          <ExportButton desk="38" name="Economic calendar" build={() => ({
+            source: "FRED RELEASE CALENDAR",
+            head: ["DATE", "IN_DAYS", "TIME_ET", "TIME_IST", "EVENT", "PERIOD", "PRIOR", "ACTUAL", "IMP", "GROUP", "SERIES"],
+            rows: [...upF, ...recF].map((r) => [r.date, r.inDays, r.timeET, r.timeIST, r.event, r.period, r.prior, r.actual, r.imp, r.group, r.series]),
+          })} />
         )}
         <button className={`pill${showExplain ? " active" : ""}`} onClick={() => setShowExplain(!showExplain)}>{showExplain ? "EXPLAIN ● ON" : "EXPLAIN OFF"}</button>
       </div>

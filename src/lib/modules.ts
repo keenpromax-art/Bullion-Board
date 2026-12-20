@@ -101,8 +101,8 @@ function t(id: string, code: string, label: string, description: string, route: 
 }
 
 export const TERMINAL_DESKS: ModuleInfo[] = [
-  t("101", "HOLD", "Portfolio Blotter", "Holdings with live P&L, allocation, dividend income forecast.", "/portfolio"),
-  t("102", "ALRT", "Price Alerts", "Above/below triggers with live polling + browser notifications.", "/alerts"),
+  t("101", "HOLD", "Portfolio", "Trade ledger, several portfolios, realised and unrealised P&L, XIRR and time-weighted return against Nifty 50, broker CSV import.", "/portfolio"),
+  t("102", "ALRT", "Alerts", "Price, % move, volume, RSI, moving average, 52-week, ex-date, announcement and yield alerts with a log, snooze and expiry.", "/alerts"),
   t("103", "COMP", "Security Compare", "Rebased multi-security chart with return/vol/Sharpe stats.", "/compare"),
   t("104", "CORR", "Correlation Matrix", "1Y return correlations across securities.", "/corr"),
   t("105", "SEAS", "Seasonality", "Monthly seasonality heatmap + yearly returns from 10Y data.", "/season"),
@@ -129,25 +129,39 @@ m("117", "run_filings_intel", "Filings Intelligence", "Fundamental", "SEC EDGAR 
 
 MODULES.push(...TERMINAL_DESKS);
 
-// FIXED INCOME & DEBT MARKETS division — IDs 120–131 are new allocations.
+// FIXED INCOME & DEBT MARKETS division — IDs 120–132 are new allocations.
 // No existing ID is overwritten. Every desk is backed by /api/fi/[desk] and
 // rendered by the same component on the deep-link page and in workspace panels.
 const FIXED_INCOME_DESKS: ModuleInfo[] = [
-  m("120", "run_fi_overview", "Fixed Income Market Overview", "Fixed Income", "India-first debt board: NSE corporate/G-Sec tape, FRED India rates, US Treasury, FRBNY reference rates, RBI coverage notes and provenance."),
-  m("121", "run_fi_yield_curve", "Yield Curve Analytics", "Fixed Income", "Par pillars, bootstrapped zero curve, 1Y1Y/5Y5Y forwards, 2s10s slope; US Treasury XML and India NSE tape where published."),
-  m("122", "run_fi_gsec", "Government Securities", "Fixed Income", "G-Sec / T-Bill / SDL master tape with ISIN, coupon, maturity, price, YTM and change from the delayed NSE debt segment."),
-  m("123", "run_fi_corp_bonds", "Corporate Bonds & Credit", "Fixed Income", "NSE corporate debt tape, rating buckets, bond heatmap, spread to India 10Y and US IG/HY OAS history."),
-  m("124", "run_fi_credit_risk", "Credit Risk Analytics", "Fixed Income", "Spread by tape rating bucket, benchmark OAS and expected credit loss computed from user-supplied PD/LGD/EAD only."),
+  m("120", "run_fi_overview", "Fixed Income Market Overview", "Fixed Income", "India-first debt board: RBI auction curve, policy corridor and liquidity, India-US spread, US Treasury and SOFR, session bond trades, upcoming auctions."),
+  m("121", "run_fi_yield_curve", "Yield Curve Analytics", "Fixed Income", "India curve from RBI auction cut-offs and US Treasury par curve: bootstrapped zeros, forward ladder, 2s10s, butterfly, market curve fitted to NSE trades, G-Secs rich/cheap, percentile and volatility."),
+  m("122", "run_fi_gsec", "Government Securities", "Fixed Income", "G-Sec / T-Bill / SDL tape split by series: coupon, exact maturity, traded price, yield, spread to the auction curve."),
+  m("123", "run_fi_corp_bonds", "Corporate Bonds & Credit", "Fixed Income", "NSE corporate debt tape: session trades, yields from dirty price, spread to the G-Sec curve at matched tenor, issuer board, tenor/yield screener, after-tax yield, tax-free flag, rating buckets, heatmap, US IG/HY OAS."),
+  m("124", "run_fi_credit_risk", "Credit Risk Analytics", "Fixed Income", "Median spread by rating bucket, AAA/AA/A step-ups, widest traded names, default rate implied by spread, US OAS, and expected credit loss from user-supplied PD/LGD/EAD only."),
   m("125", "run_fi_bond_valuation", "Bond Valuation & Pricing", "Fixed Income", "Cash-flow generation, clean/dirty price, accrued, YTM/YTW, Macaulay/modified duration, convexity, DV01 and cash-flow chart."),
-  m("126", "run_fi_ir_derivatives", "Interest Rate Derivatives", "Fixed Income", "Implied forwards, fair par-swap rate, FRA forward rates and swap MTM from the published curve; SOFR/Fed Funds board."),
-  m("127", "run_fi_auctions", "RBI & Debt Auctions", "Fixed Income", "Auction notice and result events from the official RBI press-release index with source links and explicit unknown-date gaps."),
-  m("128", "run_fi_money_market", "Money Market", "Fixed Income", "India call rate, T-Bill tape, SOFR, EFFR and Fed Funds; short-end board with monthly-vs-daily classification."),
-  m("129", "run_fi_portfolio_risk", "Fixed Income Portfolio & Risk", "Fixed Income", "User-held bond portfolio: market-value weighted duration/convexity, DV01, exact stress P&L, ECL and user-vol VaR."),
-  m("130", "run_fi_global", "Global Fixed Income", "Fixed Income", "US/Euro area/UK/Japan yields, US Treasury curve, ECB FX and NY Fed reference rates with per-series attribution."),
+  m("126", "run_fi_ir_derivatives", "Interest Rate Derivatives", "Fixed Income", "India and US: implied forwards, curve-implied par swap ladder, payer swap mark-to-market and DV01, overnight anchors."),
+  m("127", "run_fi_auctions", "RBI & Debt Auctions", "Fixed Income", "RBI auction cut-offs with bid cover, tail and devolvement, state loan results by state, upcoming auctions and sizes, source releases."),
+  m("128", "run_fi_money_market", "Money Market", "Fixed Income", "Daily call and TREPS against the SDF-MSF corridor, system liquidity, T-Bill cut-offs and tape yields, SOFR, EFFR and Fed Funds."),
+  m("129", "run_fi_portfolio_risk", "Fixed Income Portfolio & Risk", "Fixed Income", "User-held bond portfolio: market-value weighted duration/convexity, DV01, exact stress P&L, key-rate DV01, hedge sizer, concentration, maturity ladder, ECL and user-vol VaR. Holdings saved in the browser."),
+  m("130", "run_fi_global", "Global Fixed Income", "Fixed Income", "India, US, Euro area, UK and Japan 10Y with spreads to US, India vs US curves, ECB FX and NY Fed reference rates."),
   m("131", "run_fi_ai_research", "Fixed Income AI Research", "Fixed Income", "Six specialist analysts (rates, valuation, credit, auctions, portfolio risk, global) over an observation-only data packet."),
+  m("132", "run_fi_relative_value", "Relative Value & Carry", "Fixed Income", "Carry, roll-down and breakeven by tenor; scenario returns; switch and butterfly builder; G-Secs rich/cheap to a fitted curve; state loans rich/cheap to a fitted line; corporate bonds rich/cheap to their rating bucket."),
 ];
 
 MODULES.push(...FIXED_INCOME_DESKS);
+
+// Boards added after Fixed Income (133 on), rendered by BoardDesks.tsx.
+MODULES.push(
+  m("133", "run_event_calendar", "Event Calendar", "Market", "Results, board meetings, ex-dividend, splits, IPOs, macro releases, RBI auctions, MPC decisions and F&O expiries. Watchlist and portfolio filters, ICS export."),
+  m("134", "run_tearsheet", "Security Tearsheet", "Fundamental", "One printable page per security: price chart, performance, valuation, quarterly results, next event, sources and fetch time."),
+  m("135", "run_nse_screener", "Full NSE Screener", "Market", "Every NSE-listed share with market cap, P/E, P/B, dividend yield, ROE, debt to equity, 1-year return, distance from 52-week high and RSI. Saved screens, column picker, export."),
+  m("136", "run_book_risk", "Cross-Asset Risk", "Risk", "Your shares, funds and bonds together: historical VaR and CVaR, beta, sector, size and factor exposure, correlation, share of risk by holding, replays of real market falls and your own shocks."),
+  m("137", "run_monitors", "Monitors", "Market", "Live multi-ticker grids with chosen columns, next event, alert state and colour rules."),
+  m("138", "run_fx_commodities", "FX & Commodities", "Market", "Rupee crosses beside RBI's reference rate, and gold, silver, crude, base metals and crops in dollars and in rupees."),
+  m("139", "run_fund_desk", "Mutual Funds & ETFs", "Market", "Every AMFI scheme with NAV history, rolling and calendar-year returns, and NSE ETFs against their own NAV. Adds fund units to the portfolio."),
+  m("140", "run_flows_board", "Flows & Derivatives", "Options", "Foreign and mutual fund cash flows, who holds index futures, futures basis and roll, open-interest build-up, put/call and implied volatility."),
+  m("141", "run_data_sources", "Data Sources", "Terminal", "Where each desk's numbers come from, how late they run, how often they refresh and when each source last answered."),
+);
 
 export const MODULE_MAP: Record<string, ModuleInfo> = Object.fromEntries(MODULES.map((x) => [x.id, x]));
 

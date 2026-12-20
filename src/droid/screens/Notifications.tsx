@@ -7,7 +7,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { store, type Alert } from "@/lib/store";
+import { store } from "@/lib/store";
+import { alertState, ruleText, type Alert } from "@/lib/alerts";
+import { ALERT_EVENT, readAlertLog, YIELD_IDS } from "@/lib/alertRunner";
+import type { AlertLogRow } from "@/lib/alerts";
+import { istToday } from "@/lib/calendar";
 import { droidStore } from "../lib/droidStore";
 import { useApi, useApiPoll, useMounted } from "../lib/quotes";
 import type { DroidNotif } from "../lib/types";
@@ -32,6 +36,7 @@ export default function Notifications() {
   const router = useRouter();
   const mounted = useMounted();
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [log, setLog] = useState<AlertLogRow[]>([]);
   const [notifs, setNotifs] = useState<DroidNotif[]>([]);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [evErr, setEvErr] = useState("");
@@ -47,6 +52,7 @@ export default function Notifications() {
     } catch {
       setAlerts([]);
     }
+    setLog(readAlertLog());
     setNotifs(droidStore.getNotifs());
     setPing(getOpenPing().enabled);
     try {
@@ -58,6 +64,8 @@ export default function Notifications() {
 
   useEffect(() => {
     hydrate();
+    window.addEventListener(ALERT_EVENT, hydrate);
+    return () => window.removeEventListener(ALERT_EVENT, hydrate);
   }, [hydrate]);
 
   // corporate events for the first few watchlist symbols — fail-open per leg
@@ -98,8 +106,8 @@ export default function Notifications() {
   }, [mounted]);
 
   const unread = notifs.filter((n) => !n.read).length;
-  const armed = useMemo(() => alerts.filter((a) => a.active && !a.triggered), [alerts]);
-  const hit = useMemo(() => alerts.filter((a) => a.triggered), [alerts]);
+  const today = istToday();
+  const listed = useMemo(() => [...alerts].sort((a, b) => Number(b.triggered) - Number(a.triggered) || b.id - a.id), [alerts]);
 
   async function askPerm() {
     try {
@@ -117,14 +125,12 @@ export default function Notifications() {
 
   return (
     <div>
-      <H right={<span className="dx-faint" style={{ fontSize: 10 }}>IST {istClock()}</span>}>NOTIFICATIONS</H>
-
       {mounted && unread > 0 ? (
         <div className="dx-inline" style={{ marginBottom: 8 }}>
           <Badge kind="fnc">{unread} UNREAD</Badge>
           <button
             className="dx-btn dx-ghost"
-            style={{ minHeight: 30, fontSize: 10 }}
+           
             onClick={() => {
               droidStore.markAllRead();
               hydrate();
@@ -141,39 +147,44 @@ export default function Notifications() {
       ) : !alerts.length ? (
         <div className="dx-state">
           <div className="dx-state-t">NO ALERTS ARMED</div>
-          <div className="dx-state-d">LONG-PRESS A WATCHLIST ROW OR USE ⏰ ON ANY SECURITY PAGE.</div>
+          <div className="dx-state-d">LONG-PRESS A WATCHLIST ROW OR TAP ALERT ON ANY SECURITY PAGE.</div>
           <Link className="dx-btn" href="/watchlist">OPEN WATCHLIST</Link>
         </div>
       ) : (
         <div className="dx-list">
-          {[...hit, ...armed].map((a) => (
+          {listed.map((a) => (
             <SwipeRow
-              key={`${a.symbol}-${a.price}`}
-              onTap={() => router.push(`/s/${encodeURIComponent(a.symbol)}`)}
+              key={a.id}
+              onTap={() => router.push(a.kind === "yield" ? "/fi" : `/s/${encodeURIComponent(a.symbol)}`)}
               actions={[
+                {
+                  key: "snooze",
+                  label: "1 DAY",
+                  color: "var(--dx-sub)",
+                  onClick: () => {
+                    store.setAlerts(store.getAlerts().map((x) => (x.id === a.id ? { ...x, snoozeUntil: Date.now() + 86_400_000 } : x)));
+                    hydrate();
+                  },
+                },
                 {
                   key: "clear",
                   label: "CLEAR",
                   color: "var(--red)",
                   onClick: () => {
-                    try {
-                      store.setAlerts(store.getAlerts().filter((x) => !(x.symbol === a.symbol && x.price === a.price)));
-                    } catch {
-                      /* ignore */
-                    }
+                    store.setAlerts(store.getAlerts().filter((x) => x.id !== a.id));
                     hydrate();
                   },
                 },
               ]}
             >
               <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                <span className="dx-sym dx-ellipsis">{a.symbol.replace(/\.(NS|BO)$/, "")}</span>
+                <span className="dx-sym dx-ellipsis">{YIELD_IDS[a.symbol] ?? a.symbol.replace(/\.(NS|BO)$/, "")}</span>
                 <span className="dx-name dx-ellipsis">
-                  {a.cond.toUpperCase()} {a.price}
+                  {a.triggered ? log.find((l) => l.alertId === a.id)?.detail ?? ruleText(a) : ruleText(a)}
                 </span>
               </span>
               <span className="dx-right">
-                <span className={`dx-badge ${a.triggered ? "dx-up" : "dx-mute"}`}>{a.triggered ? "TRIGGERED" : "ARMED"}</span>
+                <span className={`dx-badge ${a.triggered ? "dx-up" : "dx-mute"}`}>{alertState(a, today)}</span>
               </span>
             </SwipeRow>
           ))}
@@ -203,7 +214,7 @@ export default function Notifications() {
         </div>
       )}
 
-      <H right={<button className="dx-btn dx-ghost" style={{ minHeight: 28, fontSize: 10 }} onClick={news.refresh}>⟳</button>}>
+      <H right={<button className="dx-btn dx-ghost" onClick={news.refresh}>⟳</button>}>
         NEWS
       </H>
       {news.loading && !news.data ? (
@@ -234,13 +245,13 @@ export default function Notifications() {
           </span>
           <span className="dx-spacer" />
           {perm === "default" ? (
-            <button className="dx-btn" onClick={askPerm}>ENABLE 🔔</button>
+            <button className="dx-btn" onClick={askPerm}>ENABLE</button>
           ) : null}
         </div>
         <Note>
-          FIRES WHILE THE APP IS OPEN — THIS IS A SERVERLESS PWA WITH NO PUSH WORKER, SO NOTHING IS
-          DELIVERED IN THE BACKGROUND. PRICE ALERTS ARE EVALUATED AGAINST THE LIVE TAPE WHEN YOU HAVE
-          THE APP OPEN.
+          ALERTS ARE CHECKED EVERY MINUTE WHILE THE APP IS OPEN. WITH IT CLOSED, CHROME ON ANDROID CAN
+          CHECK PRICE AND DAY-MOVE ALERTS ONCE THE APP IS INSTALLED, OFTEN ONCE OR TWICE A DAY, AT TIMES
+          CHROME PICKS. OTHER BROWSERS CHECK ONLY WHILE OPEN.
         </Note>
       </div>
 
@@ -267,7 +278,7 @@ export default function Notifications() {
               } catch { /* unsupported */ }
               setPingNote(await registerOpenPing());
             }}>
-              ENABLE 🔔
+              ENABLE
             </button>
           )}
           <button className="dx-btn dx-ghost" style={{ fontSize: 10 }} onClick={async () => {

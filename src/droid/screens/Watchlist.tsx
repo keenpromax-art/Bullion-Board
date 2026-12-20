@@ -127,9 +127,10 @@ export default function Watchlist() {
 
   return (
     <div>
-      <H right={<button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 10 }} onClick={() => setListMenu(true)}>LISTS ⚙</button>}>
-        {active ? active.name : "WATCHLIST"}
-      </H>
+      <div className="dx-toolbar">
+        <span className="dx-meta">{active ? `${active.symbols.length} SYMBOLS` : ""}</span>
+        <button className="dx-btn dx-ghost" onClick={() => setListMenu(true)}>MANAGE LISTS</button>
+      </div>
 
       <div className="dx-pills">
         {lists.map((l) => (
@@ -218,17 +219,17 @@ export default function Watchlist() {
             if (k === "chart") open(sym);
             if (k === "news") router.push(`/s/${encodeURIComponent(sym)}?tab=news`);
             if (k === "alert") setAlertFor(sym);
-            if (k === "note") router.push("/notes");
-            if (k === "options") router.push(`/d/110?symbol=${encodeURIComponent(sym)}`);
+            if (k === "note") router.push(`/memos?symbol=${encodeURIComponent(sym)}`);
+            if (k === "options") router.push(`/chain?symbol=${encodeURIComponent(sym)}`);
             if (k === "compare") router.push(`/research?compare=${encodeURIComponent(sym)}`);
             if (k === "remove") removeSymbol(sym);
           }}
           items={[
             { key: "analyze", label: "ANALYZE", icon: "◈" },
-            { key: "chart", label: "OPEN CHART", icon: "📈" },
-            { key: "news", label: "LATEST NEWS", icon: "📰" },
-            { key: "alert", label: "SET PRICE ALERT", icon: "⏰" },
-            { key: "options", label: "OPTION CHAIN", icon: "🔗" },
+            { key: "chart", label: "OPEN CHART", icon: "↗" },
+            { key: "news", label: "LATEST NEWS", icon: "▤" },
+            { key: "alert", label: "SET PRICE ALERT", icon: "◷" },
+            { key: "options", label: "OPTION CHAIN", icon: "≡" },
             { key: "compare", label: "COMPARE", icon: "⇄" },
             { key: "note", label: "ADD NOTE", icon: "✎" },
             { key: "remove", label: "REMOVE FROM LIST", icon: "✕", danger: true },
@@ -280,7 +281,7 @@ export default function Watchlist() {
               {lists.length > 1 ? (
                 <button
                   className="dx-btn dx-danger"
-                  style={{ minHeight: 34, fontSize: 11 }}
+                 
                   onClick={() => {
                     const next = droidStore.deleteList(l.id);
                     setLists(next);

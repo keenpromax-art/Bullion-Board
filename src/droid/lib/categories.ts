@@ -1,4 +1,4 @@
-// Bullion Droid — the 86-desk catalog compressed into 7 touch-friendly groups.
+// Bullion Droid — the desk catalog compressed into touch-friendly groups.
 // Terminal codes stay hidden unless mode === "terminal" (spec §35/§16).
 
 import { MODULES } from "@/lib/modules";
@@ -27,17 +27,6 @@ export const GROUP_ORDER: DeskGroup[] = [
   "AI & TOOLS",
   "FIXED INCOME",
 ];
-
-export const GROUP_ICON: Record<DeskGroup, string> = {
-  PRICE: "📈",
-  FUNDAMENTALS: "💰",
-  VALUATION: "💎",
-  DERIVATIVES: "🔗",
-  RISK: "⚠",
-  RESEARCH: "📰",
-  "AI & TOOLS": "🤖",
-  "FIXED INCOME": "◈",
-};
 
 export const GROUP_BLURB: Record<DeskGroup, string> = {
   PRICE: "CHART · TECHNICALS · MOMENTUM · MODELS",
@@ -89,6 +78,7 @@ const ID_GROUP: Record<string, DeskGroup> = {
   "113": "VALUATION", // Capital structure
   "114": "AI & TOOLS", // Nexus CFA
   "115": "AI & TOOLS", // Book reader
+  "141": "AI & TOOLS", // Data sources
 };
 
 export function groupOf(m: ModuleInfo): DeskGroup {
@@ -126,14 +116,12 @@ export interface QuickAction {
 
 export const QUICK_ACTIONS: QuickAction[] = [
   { key: "watch", label: "WATCH", icon: "★", sheet: "watch" },
-  { key: "alert", label: "ALERT", icon: "⏰", sheet: "alert" },
+  { key: "alert", label: "ALERT", icon: "◷", sheet: "alert" },
   { key: "compare", label: "COMPARE", icon: "⇄", sheet: "compare" },
-  { key: "chart", label: "CHART", icon: "📈", tab: "chart" },
-  { key: "funda", label: "FUNDAMENTALS", icon: "📊", tab: "fundamentals" },
-  { key: "tech", label: "TECHNICALS", icon: "⚙", tab: "technicals" },
-  { key: "valuation", label: "VALUATION", icon: "🧮", tab: "valuation" },
-  { key: "news", label: "NEWS", icon: "📰", tab: "news" },
-  { key: "options", label: "OPTIONS", icon: "🔗", funcId: "110" },
-  { key: "strat", label: "STRATEGIES", icon: "🎯", funcId: "70" },
-  { key: "ai", label: "ASK AI", icon: "🤖", sheet: "ai" },
+  { key: "note", label: "NOTE", icon: "✎", href: "/memos" },
+  { key: "strat", label: "STRATEGIES", icon: "◎", funcId: "70" },
 ];
+
+/** Desks with a touch screen of their own; every other desk opens in the bridge. */
+const NATIVE: Record<string, string> = { "47": "/wire", "101": "/holdings", "110": "/chain", "133": "/calendar", "135": "/screener" };
+export const deskHref = (id: string): string => NATIVE[id] ?? `/d/${id}`;

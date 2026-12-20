@@ -4,8 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { chatComplete, aiSystem } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { fmtNum, fmtPct } from "@/lib/utils";
-import { ytm } from "@/lib/fi/math";
-import type { MdClassification, Observation, ProviderLeg } from "@/lib/fi/types";
+import type { MdClassification, ProviderLeg } from "@/lib/fi/types";
 
 export interface FiResponse {
   desk: string;
@@ -52,16 +51,48 @@ export function useFi(desk: string, query = "", pollMs = 0) {
   return { data, loading, error, reload };
 }
 
+/** JSON turns NaN into null and Number(null) is 0: unknown must stay unknown. */
+const known = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN);
+
 export function num(v: unknown, dec = 2): string {
-  return fmtNum(typeof v === "number" || typeof v === "string" ? Number(v) : NaN, dec);
+  return fmtNum(known(v), dec);
+}
+
+/** Signed basis points from a decimal difference: 0.0012 reads +12 BP. */
+export function bp(v: unknown, dec = 0): string {
+  const x = known(v) * 10_000;
+  if (!isFinite(x)) return "—";
+  const r = Number(x.toFixed(dec));
+  return `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(dec)} BP`;
+}
+
+/** Money with the sign ahead of the symbol: −₹7,627. */
+export function rs(v: unknown, dec = 0, cur = "₹"): string {
+  const x = known(v);
+  return isFinite(x) ? `${x < 0 ? "−" : ""}${cur}${fmtNum(Math.abs(x), dec)}` : "—";
+}
+
+/** ₹ crore with Indian digit grouping. */
+export function cr(v: unknown, dec = 0): string {
+  return isFinite(known(v)) ? `${rs(v, dec)} CR` : "—";
+}
+
+/** Yield as a point; "~" when an unpublished coupon frequency could move it 25bp; a band when the maturity date is unknown. */
+export function yieldText(b: { yield?: unknown; yieldLo?: unknown; yieldHi?: unknown; yearOnly?: boolean }): string {
+  if (!b.yearOnly && known(b.yieldHi) - known(b.yieldLo) > 0.0025) return `~${decimalPct(b.yield)}`;
+  return b.yearOnly && isFinite(known(b.yieldLo)) ? `${(known(b.yieldLo) * 100).toFixed(2)}–${decimalPct(b.yieldHi)}` : decimalPct(b.yield);
+}
+
+export function maturityText(b: { maturityDate?: string; yearOnly?: boolean }): string {
+  return b.yearOnly ? `${b.maturityDate?.slice(0, 4)} (YR)` : b.maturityDate || "—";
 }
 
 export function pct(v: unknown, asDecimal = false, dec = 2): string {
-  return fmtPct(typeof v === "number" || typeof v === "string" ? Number(v) : NaN, asDecimal, dec);
+  return fmtPct(known(v), asDecimal, dec);
 }
 
 export function decimalPct(v: unknown, dec = 2): string {
-  return isFinite(Number(v)) ? `${(Number(v) * 100).toFixed(dec)}%` : "—";
+  return fmtPct(known(v), true, dec);
 }
 
 export function FiHead({ code, title, note, right }: { code: string; title: string; note: string; right?: React.ReactNode }) {
@@ -81,10 +112,12 @@ export function FiHead({ code, title, note, right }: { code: string; title: stri
 /** Compact source/timestamp chips — provenance stays visible on every desk. */
 export function FiSourceChips({ legs, generatedAt }: { legs: ProviderLeg[]; generatedAt?: string }) {
   const chips = [...new Set(legs.flatMap((l) => l.observations.map((o) => `${o.source} · ${o.classification}`)))];
-  const newest = legs.flatMap((l) => l.observations.map((o) => o.observedAt)).filter(Boolean).sort().pop();
+  const newest = legs.flatMap((l) => l.observations.map((o) => o.observedAt)).filter((d) => /^\d{4}-/.test(d)).sort().pop();
+  const stale = [...new Set(legs.flatMap((l) => l.observations.filter((o) => o.status === "STALE").map((o) => o.label ?? o.id)))];
   return (
     <div className="toolbar" style={{ flexWrap: "wrap", gap: 6 }}>
       {chips.slice(0, 8).map((c) => <span key={c} className="badge fnc">{c}</span>)}
+      {stale.slice(0, 3).map((s) => <span key={s} className="badge bad">STALE — {s}</span>)}
       {newest && <span className="faint" style={{ fontSize: 10.5 }}>OBSERVED THROUGH {newest}</span>}
       {generatedAt && <span className="faint" style={{ fontSize: 10.5 }}>BUILT {generatedAt.slice(11, 19)} UTC</span>}
     </div>
@@ -98,18 +131,6 @@ export function FiVerdict({ label, text, tone = "neutral" }: { label: string; te
         <span className={`badge ${tone === "up" ? "ok" : tone === "down" ? "bad" : "fnc"}`}>{label}</span>
         <strong style={{ fontSize: 13 }}>{text}</strong>
       </div>
-    </div>
-  );
-}
-
-export function FiPanel({ title, right, children, footnote }: {
-  title: string; right?: React.ReactNode; children: React.ReactNode; footnote?: string;
-}) {
-  return (
-    <div className="panel">
-      <p className="p-head">{title} {right && <span className="faint">— {right}</span>}</p>
-      {children}
-      {footnote && <p className="faint" style={{ fontSize: 10.5, marginTop: 8 }}>{footnote}</p>}
     </div>
   );
 }
@@ -138,7 +159,7 @@ export function FiStates({ loading, error, empty, onRetry, emptyText }: {
 
 export function FiCells({ cells }: { cells: Array<{ label: string; value: string; sub?: string; cls?: string }> }) {
   return (
-    <div className="cells">
+    <div className="cells" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))" }}>
       {cells.map((c) => (
         <div className="cell" key={c.label}>
           <div className="lbl">{c.label}</div>
@@ -156,29 +177,31 @@ const CLS_LABEL: Record<MdClassification, string> = {
 
 /** Source attribution + observation/retrieval timestamps on every desk. */
 export function SourcesPanel({ legs, generatedAt }: { legs: ProviderLeg[]; generatedAt?: string }) {
-  const rows = legs.flatMap((l) => l.observations);
+  // Latest print per series; a 260-day history is one instrument, not 260 rows.
+  const rows = [...new Map(legs.flatMap((l) => l.observations).map((o) => [o.id, o])).values()];
   const errors = legs.flatMap((l) => l.errors);
   return (
     <div className="panel">
-      <p className="p-head">DATA PROVENANCE — {rows.length} OBSERVATIONS · {errors.length} FEED NOTES</p>
+      <p className="p-head">DATA PROVENANCE — {rows.length} SERIES · {errors.length} FEED NOTES</p>
       {rows.length > 0 && (
         <div className="scrollx">
           <table className="plain">
             <thead><tr><th>INSTRUMENT</th><th>SOURCE</th><th>OBSERVED</th><th>RETRIEVED</th><th>FREQ</th><th>CLASS</th><th style={{ textAlign: "right" }}>VALUE</th></tr></thead>
             <tbody>
-              {rows.slice(0, 40).map((o: Observation, i) => (
+              {rows.slice(0, 40).map((o, i) => (
                 <tr key={`${o.id}-${i}`}>
                   <td title={o.label ?? o.id}>{o.label ?? o.id}</td>
                   <td className="faint">{o.source}</td>
                   <td className="faint">{o.observedAt || "—"}</td>
                   <td className="faint">{o.retrievedAt ? o.retrievedAt.replace("T", " ").slice(0, 19) : "—"}</td>
                   <td className="faint">{o.frequency}</td>
-                  <td><span className={`badge ${CLS_LABEL[o.classification] ?? ""}`}>{o.classification}</span></td>
+                  <td><span className={`badge ${o.status === "STALE" ? "bad" : CLS_LABEL[o.classification] ?? ""}`}>{o.status === "STALE" ? "STALE" : o.classification}</span></td>
                   <td style={{ textAlign: "right" }}>{num(o.value, 4)}{o.unit ? ` ${o.unit}` : ""}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {rows.length > 40 && <p className="faint" style={{ fontSize: 10.5 }}>FIRST 40 OF {rows.length} SHOWN</p>}
         </div>
       )}
       {errors.map((e, i) => <p className="faint" key={i} style={{ fontSize: 10.5 }}>⚠ {e}</p>)}
@@ -187,32 +210,75 @@ export function SourcesPanel({ legs, generatedAt }: { legs: ProviderLeg[]; gener
   );
 }
 
+export interface FiHolding { isin: string; label: string; quantity: number; price: number; bond: any }
+const HOLDINGS_KEY = "bb.fi.holdings.v1";
+
+/** Bond holdings kept in this browser and shared by the terminal and Droid. */
+export function useFiHoldings(): [FiHolding[], (next: FiHolding[]) => void] {
+  const [holds, setHolds] = useState<FiHolding[]>([]);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(HOLDINGS_KEY) ?? "[]");
+      if (Array.isArray(saved)) setHolds(saved.filter((h) => h?.isin && h?.bond?.maturityDate && isFinite(h.quantity) && isFinite(h.price)));
+    } catch { /* unreadable storage: start empty */ }
+  }, []);
+  return [holds, (next) => {
+    setHolds(next);
+    try { localStorage.setItem(HOLDINGS_KEY, JSON.stringify(next)); } catch { /* storage blocked: keep for this visit */ }
+  }];
+}
+
+/** Portfolio weight by a label, largest first. */
+export function weightBy(holds: FiHolding[], label: (h: FiHolding) => string): Array<{ name: string; weight: number }> {
+  const total = holds.reduce((a, h) => a + h.quantity * h.price, 0);
+  const by = new Map<string, number>();
+  holds.forEach((h) => by.set(label(h), (by.get(label(h)) ?? 0) + h.quantity * h.price));
+  return total > 0 ? [...by].map(([name, v]) => ({ name, weight: v / total })).sort((a, b) => b.weight - a.weight) : [];
+}
+
+type Pt = { tenor: number; rate: number };
+
 /** Par vs bootstrapped zero curve. Empty data renders an honest gap. */
-export function YieldCurveSvg({ par, zeros }: {
-  par: Array<{ tenor: number; rate: number }>;
-  zeros?: Array<{ tenor: number; rate: number }>;
+export function YieldCurveSvg({ par, zeros, compare, marks, parLabel = "PAR YIELD", compact = false }: {
+  par: Pt[]; zeros?: Pt[];
+  /** Earlier par curve, same source. */
+  compare?: { label: string; points: Pt[] };
+  /** Session trades plotted as points only; lo/hi draws the yield band. */
+  marks?: Array<Pt & { name: string; lo: number; hi: number }>;
+  parLabel?: string;
+  /** Phone width: the whole curve fits without sideways scrolling. */
+  compact?: boolean;
 }) {
   const valid = (par ?? []).filter((p) => isFinite(p.tenor) && isFinite(p.rate));
   const zv = (zeros ?? []).filter((p) => isFinite(p.tenor) && isFinite(p.rate));
   if (!valid.length && !zv.length) return <p className="muted">NO CURVE PILLARS — CHART UNAVAILABLE.</p>;
-  const all = [...valid, ...zv].map((p) => p.rate * 100);
+  const cv = (compare?.points ?? []).filter((p) => isFinite(p.tenor) && isFinite(p.rate));
+  const mk = (marks ?? []).filter((p) => isFinite(p.tenor) && isFinite(p.rate));
+  const all = [...valid, ...zv, ...cv, ...mk].map((p) => p.rate * 100);
   const lo = Math.min(...all), hi = Math.max(...all);
   const span = hi - lo || 1;
-  const W = 640, H = 190, PAD = 28;
-  const xs = [...valid, ...zv].map((p) => Math.log(Math.max(p.tenor, 0.02)));
+  const W = compact ? 330 : 640, H = 190, PAD = 28;
+  const xs = [...valid, ...zv, ...cv, ...mk].map((p) => Math.log(Math.max(p.tenor, 0.02)));
   const xmin = Math.min(...xs), xmax = Math.max(...xs);
   const X = (t: number) => PAD + ((Math.log(Math.max(t, 0.02)) - xmin) / (xmax - xmin || 1)) * (W - PAD * 2);
   const Y = (r: number) => H - PAD - ((r * 100 - lo) / span) * (H - PAD * 2);
   const line = (pts: Array<{ tenor: number; rate: number }>) => pts.map((p, i) => `${i ? "L" : "M"}${X(p.tenor).toFixed(1)},${Y(p.rate).toFixed(1)}`).join(" ");
   return (
     <div className="scrollx">
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 520, height: "auto" }} role="img" aria-label="Yield curve">
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: compact ? 0 : 520, height: "auto" }} role="img" aria-label="Yield curve">
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
           <g key={f}>
             <line x1={PAD} x2={W - PAD} y1={PAD + f * (H - 2 * PAD)} y2={PAD + f * (H - 2 * PAD)} stroke="var(--grid)" strokeWidth={1} />
             <text x={2} y={PAD + f * (H - 2 * PAD) + 3} fill="var(--faint)" fontSize={9}>{(hi - f * span).toFixed(2)}</text>
           </g>
         ))}
+        {mk.map((p) => (
+          <g key={p.name} opacity={0.55}>
+            <line x1={X(p.tenor)} x2={X(p.tenor)} y1={Math.max(PAD, Y(p.hi))} y2={Math.min(H - PAD, Y(p.lo))} stroke="var(--sub)" strokeWidth={1} />
+            <circle cx={X(p.tenor)} cy={Y(p.rate)} r={1.8} fill="var(--sub)"><title>{`${p.name} ${(p.rate * 100).toFixed(2)}%`}</title></circle>
+          </g>
+        ))}
+        {cv.length > 1 && <path d={line(cv)} fill="none" stroke="var(--sub)" strokeWidth={1.2} strokeDasharray="2 3" />}
         {valid.length > 1 && <path d={line(valid)} fill="none" stroke="var(--amber)" strokeWidth={2} />}
         {zv.length > 1 && <path d={line(zv)} fill="none" stroke="var(--sec)" strokeWidth={1.5} strokeDasharray="5 4" />}
         {[...valid, ...zv].map((p, i) => <circle key={i} cx={X(p.tenor)} cy={Y(p.rate)} r={2.5} fill={i < valid.length ? "var(--amber)" : "var(--sec)"} />)}
@@ -220,7 +286,7 @@ export function YieldCurveSvg({ par, zeros }: {
           <text key={t} x={X(t)} y={H - 7} fill="var(--faint)" fontSize={9} textAnchor="middle">{t}Y</text>
         ))}
       </svg>
-      <p className="faint" style={{ fontSize: 10.5 }}>— PAR YIELD (OBSERVATION-DERIVED) · --- ZERO (MODELLED) · Y-AXIS %</p>
+      <p className="faint" style={{ fontSize: 10.5 }}>AMBER — {parLabel} (OBSERVED){zv.length ? " · YELLOW --- ZERO (MODELLED)" : ""}{cv.length ? ` · GREY ··· ${compare?.label}` : ""}{mk.length ? " · GREY DOTS = NSE SESSION TRADES WITH YIELD BAND" : ""} · Y-AXIS % · LOG TENOR</p>
     </div>
   );
 }
@@ -253,26 +319,21 @@ export function CashflowBars({ flows }: { flows: Array<{ date: string; coupon: n
   );
 }
 
-export function BondHeatmap({ bonds, settlement }: {
-  bonds: Array<Record<string, any>>; settlement: string;
-}) {
-  const rows = (bonds ?? []).slice(0, 60).map((b) => {
-    const price = Number(b.marketPrice);
-    const y = isFinite(price) && price > 0 ? ytm(price, b as never, settlement) : NaN;
-    return { isin: String(b.isin ?? "—"), name: String(b.name ?? "—"), rating: String(b.creditRating ?? "—"), y, chg: Number(b.changePct) };
-  });
-  if (!rows.length) return <p className="muted">NO TAPE ROWS FOR HEATMAP.</p>;
-  const ys = rows.map((r) => r.y).filter((v) => isFinite(v));
-  const lo = ys.length ? Math.min(...ys) : 0, hi = ys.length ? Math.max(...ys) : 1;
+export function BondHeatmap({ bonds }: { bonds: Array<Record<string, any>> }) {
+  const rows = (bonds ?? []).filter((b) => isFinite(known(b.yield))).slice(0, 60);
+  if (!rows.length) return <p className="muted">NO PRICED ROWS FOR HEATMAP.</p>;
+  // Rank shading: one distressed outlier must not flatten every other tile.
+  const order = rows.map((b) => known(b.yield)).sort((a, b) => a - b);
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(132px,1fr))", gap: 4 }}>
-      {rows.map((r) => {
-        const t = isFinite(r.y) ? (r.y - lo) / (hi - lo || 1) : 0;
+      {rows.map((b) => {
+        const chg = known(b.changePct);
+        const rank = order.indexOf(known(b.yield)) / Math.max(1, order.length - 1);
         return (
-          <div key={r.isin} className="cell" style={{ borderLeft: `3px solid ${isFinite(r.y) ? "var(--amber)" : "var(--grid)"}`, background: `color-mix(in srgb, var(--amber) ${Math.round(t * 12)}%, transparent)` }}>
-            <div className="lbl" title={r.isin}>{r.name.slice(0, 16)}</div>
-            <div className="val" style={{ fontSize: 13 }}>{isFinite(r.y) ? (r.y * 100).toFixed(2) : "—"}% <span className="faint">YTM</span></div>
-            <div className="sub">{r.rating.slice(0, 12) || "UNRATED"} · {isFinite(r.chg) ? `${r.chg >= 0 ? "▲" : "▼"}${Math.abs(r.chg).toFixed(2)}%` : "—"}</div>
+          <div key={b.isin} className="cell" title={`${b.isin} · ${b.creditRating ?? "UNRATED"}`} style={{ background: `color-mix(in srgb, var(--amber) ${Math.round(rank * 24)}%, transparent)` }}>
+            <div className="lbl">{String(b.name).slice(0, 16)}</div>
+            <div className="val" style={{ fontSize: 13 }}>{decimalPct(b.yield)}</div>
+            <div className="sub">{b.bucket} · {num(b.tenor, 1)}Y · {isFinite(chg) ? <span className={chg > 0 ? "pos" : chg < 0 ? "neg" : ""}>{chg > 0 ? "▲" : chg < 0 ? "▼" : ""}{Math.abs(chg).toFixed(2)}%</span> : "—"}</div>
           </div>
         );
       })}

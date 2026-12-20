@@ -45,7 +45,7 @@ touch-first **experience layer** — *Bullion Droid* — over the same engine.
 
 | Tier | Range | Information architecture |
 |---|---|---|
-| **PHONE** | `≤767px` | Single column. TopBar (title + search + bell) / content / BottomNav (5 tabs). Bottom sheets for detail. Horizontal swipe tabs on the security page. Contextual FAB. |
+| **PHONE** | `≤767px` | Single column. TopBar (title + search + ask AI + bell) / content / BottomNav (5 tabs). Bottom sheets for detail. Horizontal swipe tabs on the security page. Contextual FAB. |
 | **TABLET** | `768–1199px` | **Split view**: `30%` left rail (nav + watchlist) / `70%` right content. Security page gets a **vertical left tab rail**. Compare + research cards run 1–2–3 columns. Still no Bloomberg panels. |
 | **DESKTOP** | `≥1200px` | Droid chrome does not render (children pass through). Primary experience = existing terminal. Droid URLs still resolve so links never 404. |
 
@@ -72,7 +72,7 @@ Storage `bb.droid.lite.v1` = boolean, `bb.droid.prefs.v1` = JSON.
 |---|---|---|
 | `/` | terminal + **ModeGate** | client hook: phone & mode≠terminal → `router.replace("/home")`. Desktop: no-op |
 | `/home` | TODAY | greeting, market snapshot, watchlist, what-changed, AI brief |
-| `/markets` | MARKET PULSE | indices, adv/dec, 52W hi/lo, FII/DII (`—` if absent), movers, sectors |
+| `/markets` | MARKET PULSE | indices, adv/dec, 52W hi/lo, foreign-investor and fund flows (`/api/flows/cash`, `—` if absent), movers, sectors |
 | `/watchlist` | WATCHLIST | multi-list, chips, swipe actions, long-press menu |
 | `/s/[symbol]` | SECURITY | price · TouchChart · quick stats · signals · 8 swipe tabs (`?tab=`) |
 | `/research/[symbol]` | RESEARCH MODE | 12 swipeable research cards + progress rail |
@@ -80,19 +80,31 @@ Storage `bb.droid.lite.v1` = boolean, `bb.droid.prefs.v1` = JSON.
 | `/ai` | AI | chat sharing `iss.ai.sessions`, context chip from route |
 | `/brief` | MORNING BRIEF | snap-scroll sections, AI summary on tap |
 | `/notifications` | NOTIFICATIONS | alerts/events/news, unread dot |
-| `/more` | MORE | 86 desks in 7 categories, favorites, Lite, Terminal Mode, Settings |
+| `/more` | DESKS | shortcut tiles (tools, other markets, yours), filter, favorites, every desk in collapsible groups |
 | `/search` | SEARCH | universal search (also opens as overlay sheet) |
+| `/fi` | FIXED INCOME | hub: rates, next auctions, most traded; `/fi/gsec` `/fi/curve` `/fi/value` `/fi/money` `/fi/screener` `/fi/credit` `/fi/auctions` `/fi/portfolio` `/fi/bond/[isin]`; same `/api/fi/*` as desks 120–132 |
+| `/holdings` | PORTFOLIO | desk 101's book on `useBook`: value, XIRR, holdings, add a trade or fund; CSV import stays on the desk |
+| `/calendar` | EVENT CALENDAR | desk 133 as a day-by-day agenda, ICS export |
+| `/screener` | NSE SCREENER | desk 135's snapshot, filters and saved screens (`bb.screens.v1`) |
+| `/wire` | NEWS WIRE | desk 47's stories and NSE filings, company tags, cited AI digest |
+| `/chain` | OPTION CHAIN | strike ladder for any NSE contract: OI, OI change, IV, last price (desk 110 opens here) |
+| `/memos` | NOTES | the terminal's research notes: search, pin, edit, delete |
+| `/preferences` | SETTINGS | theme, mode, data saver, OpenRouter key and model |
 | `/d/[funcId]` | DESK BRIDGE | full-screen host: `Panel`-free `DeskRenderer` over `?symbol=` |
 
 Deep-link parity: `/s/RELIANCE.NS`, `/d/12?symbol=TCS.NS`, `/research/INFY.NS`.
 
 ### 3.3 Navigation states
 
-* **BottomNav** (phone): `HOME · MARKETS · WATCHLIST · RESEARCH · AI`
+* **BottomNav** (phone): `TODAY · MARKETS · WATCH · PORTFOLIO · DESKS`, line icons from `ui/Icon.tsx`
   — active = amber icon+label, inactive = `--faint`, `≥44px` targets,
   `env(safe-area-inset-bottom)` padding, badge on `/notifications` via bell in TopBar.
-* **TopBar**: back-stack aware (title slot), magnifier → `/search`,
-  bell → `/notifications`, mode chip (`SIMPLE/PRO`).
+* **TopBar**: back-stack aware (the only page title; screens do not repeat it), `/search`,
+  `/ai`, `/notifications`, mode chip.
+* **Phone desk rules** (`droid.css`, `.dx-bridge-body`): one column, figures two-up, tables
+  scroll sideways with the first column pinned, text wraps. Embedded terminal pages lose
+  their command bar and status line.
+* **Sizes**: no text under 11px; buttons and pills at least 40px tall.
 * **MoreDrawer**: opened from `/more` route (full screen on phone, right drawer
   on tablet) — no hover, no right-click anywhere.
 * **Sheet stack**: one sheet at a time, `Esc`/backdrop/back-button closes;
@@ -151,7 +163,7 @@ IBM Plex Mono, tabular-nums, 3px radius). Added:
 ```css
 --dx-safe-t / --dx-safe-b     env(safe-area-inset-*)
 --dx-top: 52px                TopBar height
---dx-nav: 56px                BottomNav height (excl. safe area)
+--dx-nav: 60px                BottomNav height (excl. safe area)
 --dx-touch: 44px              minimum hit box
 --dx-num-xl: 30px/700         ₹1,482.30   (dominates)
 --dx-num-md: 17px/600         +1.42%      (secondary)
@@ -248,8 +260,8 @@ badge dot on TopBar.
 
 **S10 `/more`** — 86 desks grouped by `categories.ts`
 (`PRICE · FUNDAMENTALS · VALUATION · DERIVATIVES · RISK · RESEARCH · AI & TOOLS`),
-in-drawer search, ★ favorites (existing `store.getFavorites()`), mode switch
-(SIMPLE/PRO/TERMINAL), Lite toggle, Settings link, About + non-affiliation line.
+in-drawer search, ★ favorites (existing `store.getFavorites()`), Settings link (mode and
+Lite live on `/preferences`), About + non-affiliation line.
 
 **S11 `/d/[funcId]` (DESK BRIDGE)** — `next/dynamic` → `DeskRenderer` inside a
 full-screen mobile host (back · desk title · ticker · overflow: OPEN IN
@@ -260,6 +272,10 @@ lost on mobile; native screens cover the high-frequency 20%.
 **S12 Compare (`/research`)** — pick ≤4 symbols → metric-grouped rows
 (P/E, ROE, ROCE, Revenue CAGR, 1Y, Vol); phone = stacked groups, tablet =
 columnar matrix.
+
+**S12b `/holdings` `/calendar` `/screener` `/wire`** — same libs and storage keys as desks
+101, 133, 135 and 47 (`deskHref()` in `categories.ts` routes those ids here; every other desk
+opens in the bridge). An unrecorded split replaces the portfolio verdict with a warning.
 
 **S13 Alert sheet** — condition types `PRICE · % · VOLUME · RSI · 52W-HI ·
 52W-LO · P/E · EVENT`; writes existing `store.Alert` shape (compatible with
@@ -275,7 +291,7 @@ desktop `/alerts`); confirmation sheet shows target, current, and condition.
 | Surface | Gesture | Result |
 |---|---|---|
 | Sheet | drag handle down ≥120px / backdrop tap / Android back | dismiss |
-| SwipeTabs | horizontal pan >60px | next/prev tab (rubber-banded, chains to inner scroller) |
+| SwipeTabs | horizontal pan >60px or a flick | next/prev tab; charts, inputs and sideways scrollers keep their own gesture; new tab starts at its top |
 | TouchChart | 1-finger drag | pan time window |
 | TouchChart | pinch | zoom bar width (2–400 visible bars) |
 | TouchChart | 2-finger drag | widen/narrow time range |

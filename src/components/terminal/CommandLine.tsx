@@ -11,9 +11,16 @@ import {
   loadHistory,
   pushHistory,
   resolveFuncId,
+  splitChain,
+  badStep,
+  loadSaved,
+  savedCommandEdit,
+  MAX_STEPS,
+  type SavedCommand,
   type FuncSuggestion,
   type SpecialCommand,
 } from "@/lib/terminal/commandParser";
+import type { LinkGroup } from "@/lib/terminal/workspaceStore";
 import { useClock } from "@/components/TerminalChrome";
 import { toggleAIChat } from "@/components/AIChat";
 
@@ -27,7 +34,7 @@ export default function CommandLine({
 }: {
   focusedLabel: string;
   feedOk: boolean | null;
-  onSubmit: (ticker: string | null, funcId: string | null, openNew: boolean, raw: string, special: SpecialCommand) => void;
+  onSubmit: (ticker: string | null, funcId: string | null, openNew: boolean, raw: string, special: SpecialCommand, group: LinkGroup | 0 | null) => void;
   inputRef: React.RefObject<HTMLInputElement>;
 }) {
   const [cmd, setCmd] = useState("");
@@ -35,13 +42,15 @@ export default function CommandLine({
   const [histIdx, setHistIdx] = useState(-1);
   const [hi, setHi] = useState(0);
   const [showHelp, setShowHelp] = useState(false);
+  const [saved, setSaved] = useState<SavedCommand[]>([]);
+  const [note, setNote] = useState("");
   const [flash, setFlash] = useState<"ok" | "err" | null>(null);
   const clock = useClock();
   const localRef = useRef<HTMLInputElement>(null);
   const effectiveRef = inputRef ?? localRef;
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => { setHist(loadHistory()); }, []);
+  useEffect(() => { setHist(loadHistory()); setSaved(loadSaved()); }, []);
   useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
 
   function bump(kind: "ok" | "err") {
@@ -82,9 +91,13 @@ export default function CommandLine({
     return [norm, ...symSugs].slice(0, 6);
   }, [symSugs, symQuery]);
 
-  type Row = { kind: "sym" | "fn"; sym?: string; fn?: FuncSuggestion };
+  type Row = { kind: "sym" | "fn" | "saved"; sym?: string; fn?: FuncSuggestion; saved?: SavedCommand };
+  // Chains and SAVE/DEL lines run as typed; completing them would rewrite them.
+  const literal = cmd.includes(">") || /^(SAVE|DEL)\s/.test(cmd.trimStart()) || saved.some((s) => s.name === cmd.trim());
   const rows: Row[] = useMemo(() => {
     const out: Row[] = [];
+    if (parts.length === 1) saved.filter((s) => s.name.startsWith(parts[0])).slice(0, 4).forEach((s) => out.push({ kind: "saved", saved: s }));
+    if (literal) return out;
     if (parts.length <= 1) {
       symSugsPlus.forEach((s) => out.push({ kind: "sym", sym: s }));
       fnSugs.forEach((f) => out.push({ kind: "fn", fn: f }));
@@ -93,7 +106,7 @@ export default function CommandLine({
       symSugsPlus.slice(0, 3).forEach((s) => out.push({ kind: "sym", sym: s }));
     }
     return out.slice(0, 12);
-  }, [symSugsPlus, fnSugs, parts.length]);
+  }, [symSugsPlus, fnSugs, parts, saved, literal]);
 
   const open = cmd.trim().length > 0 && !showHelp;
 
@@ -104,7 +117,7 @@ export default function CommandLine({
     return segs.map((tok, i) => {
       if (/^\s*$/.test(tok) || tok === "") return <span key={i}>{tok}</span>;
       let cls = "echo-plain";
-      if (tok === "NEW") cls = "echo-dim";
+      if (tok === "NEW" || /^G[0-4]$/.test(tok)) cls = "echo-dim";
       else if (tok === "?" || tok === "MENU" || tok === "CANCEL" || tok === "HELP") cls = "echo-fn";
       else if (resolveFuncId(tok)) cls = "echo-fn";
       else if (TICKER_RE.test(tok) && /[A-Z]/.test(tok) && (first || uniSet.has(tok) || /\./.test(tok) || tok.startsWith("^"))) cls = "echo-sym";
@@ -117,6 +130,22 @@ export default function CommandLine({
     const raw = cmd.trim();
     if (!raw) return;
     if (raw === "?") { setShowHelp(true); return; }
+    setNote("");
+    const edit = savedCommandEdit(raw, hist[0], saved);
+    if (edit) {
+      setSaved(edit.list); setNote(edit.msg); bump(edit.ok ? "ok" : "err");
+      if (edit.ok) { setCmd(""); setHistIdx(-1); }
+      return;
+    }
+    const stored = saved.find((s) => s.name === raw.toUpperCase());
+    const steps = splitChain(stored?.cmd ?? raw);
+    if (stored || steps.length > 1) {
+      const bad = badStep(steps);
+      if (bad || steps.length > MAX_STEPS) { setNote(bad ? `STEP NOT UNDERSTOOD: ${bad}` : `AT MOST ${MAX_STEPS} STEPS`); bump("err"); return; }
+      setHist(pushHistory(hist, raw)); setHistIdx(-1); setHi(0); setCmd(""); bump("ok");
+      for (const s of steps) { const q = parseTerminalCommand(s); onSubmit(q.ticker, q.funcId, q.openNew, s, q.special, q.special ? null : q.group); }
+      return;
+    }
     const p = parseTerminalCommand(raw, shiftNew);
     if (p.special === "HELP") { setShowHelp(true); return; }
     if (p.special === "MENU" || p.special === "CANCEL") {
@@ -126,7 +155,7 @@ export default function CommandLine({
       setHi(0);
       setCmd("");
       bump("ok");
-      onSubmit(null, null, p.openNew, raw, p.special);
+      onSubmit(null, null, p.openNew, raw, p.special, null);
       return;
     }
     if (p.unknown && !p.ticker && !p.funcId) {
@@ -140,10 +169,11 @@ export default function CommandLine({
     setHi(0);
     setCmd("");
     bump("ok");
-    onSubmit(p.ticker, p.funcId, p.openNew, raw, null);
+    onSubmit(p.ticker, p.funcId, p.openNew, raw, null, p.group);
   }
 
   function applyRow(r: Row) {
+    if (r.kind === "saved" && r.saved) setCmd(r.saved.name);
     if (r.kind === "sym" && r.sym) {
       const rest = parts.slice(1).join(" ");
       setCmd(rest ? `${r.sym} ${rest} ` : `${r.sym} `);
@@ -163,6 +193,7 @@ export default function CommandLine({
   // SUZLON.NS in the currently selected panel. Partial queries still
   // complete. Shift+click = new panel (mirrors Shift+Enter).
   function pickRow(r: Row, shiftNew: boolean) {
+    if (r.kind === "saved" && r.saved && cmd.trim() === r.saved.name) { submit(false); return; }
     if (r.kind === "sym" && r.sym && parts.length === 1 && r.sym === parts[0]) {
       submit(shiftNew);
       return;
@@ -176,7 +207,8 @@ export default function CommandLine({
 
   function onKey(e: React.KeyboardEvent) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!open || rows.length === 0) {
+      // Once recall has started, the arrows keep walking history.
+      if (!open || rows.length === 0 || histIdx >= 0) {
         e.preventDefault();
         if (hist.length === 0) return;
         const next = e.key === "ArrowUp"
@@ -191,6 +223,9 @@ export default function CommandLine({
       return;
     }
     if (e.key === "Enter") {
+      // G0–G4 is complete as typed; never let Enter fuzzy-complete it away.
+      if (/^G[0-4]$/.test(parts[parts.length - 1] ?? "")) { e.preventDefault(); submit(e.shiftKey); return; }
+      if (literal) { e.preventDefault(); submit(false); return; }
       if (e.shiftKey) { e.preventDefault(); submit(true); return; }
       if (open && rows[hi]) {
         const cur = rows[hi];
@@ -233,7 +268,7 @@ export default function CommandLine({
           data-cmdline="true"
           className="cmd-input cmd-live"
           value={cmd}
-          onChange={(e) => { setCmd(e.target.value.toUpperCase()); setHi(0); setHistIdx(-1); }}
+          onChange={(e) => { setCmd(e.target.value.toUpperCase()); setHi(0); setHistIdx(-1); setNote(""); }}
           onKeyDown={onKey}
           onBlur={() => setTimeout(() => setHi(0), 150)}
           aria-label="Terminal command line"
@@ -242,6 +277,7 @@ export default function CommandLine({
         />
       </div>
       <div className="cmd-right">
+        {note && <span role="status" style={{ color: "var(--amber)", fontSize: 11 }}>{note}</span>}
         {focusedLabel && <span className="fn-tag" title="Focused panel function">{focusedLabel}</span>}
         <span className="cmd-feed" title={feedOk === false ? "Last fetch errored or stale" : "Data fresh"}>
           <span className="feed-dot" style={feedOk === false ? { background: "var(--red)", boxShadow: "0 0 6px var(--red)" } : feedOk === null ? { background: "var(--amber)", boxShadow: "0 0 6px var(--amber)" } : undefined} />
@@ -251,7 +287,7 @@ export default function CommandLine({
         <button className="ai-inline" onClick={toggleAIChat} title="Desk chat (?)">◈ AI</button>
         <button
           className="cfa-inline"
-          onClick={(e) => onSubmit(null, "114", e.shiftKey, "NEXUS", null)}
+          onClick={(e) => onSubmit(null, "114", e.shiftKey, "NEXUS", null, null)}
           title="Nexus Chat — open in focused panel (Shift+click = new panel)"
         >✎ CFA</button>
       </div>
@@ -263,8 +299,13 @@ export default function CommandLine({
           <div className="sug-row"><span className="sug-sym">SYM FNC + SHIFT+ENTER</span><span className="sug-name">OPEN IN NEW PANEL (OR APPEND “ NEW” · MAX 4, REUSES FOCUS AT CAP)</span></div>
           <div className="sug-row"><span className="sug-sym">FNC / ID + ENTER</span><span className="sug-name">REUSE FOCUSED SYMBOL — E.G. STRAT · 70 · OCH</span></div>
           <div className="sug-row"><span className="sug-sym">SYM + ENTER</span><span className="sug-name">REOPEN LAST FNC FOR SYM (ELSE DIRECTORY)</span></div>
+          <div className="sug-row"><span className="sug-sym fn">G1–G4 + ENTER</span><span className="sug-name">LINK FOCUSED PANEL TO A GROUP · G0 UNLINKS · A LINKED GROUP SHARES ONE SECURITY</span></div>
+          <div className="sug-row"><span className="sug-sym">SYM G1 + ENTER</span><span className="sug-name">MOVE EVERY PANEL IN GROUP 1 — E.G. TCS G1</span></div>
           <div className="sug-row"><span className="sug-sym fn">MENU + ENTER</span><span className="sug-name">BACK TO FUNCTION DIRECTORY (SHIFT+ENTER = NEW PANEL)</span></div>
           <div className="sug-row"><span className="sug-sym fn">CANCEL + ENTER</span><span className="sug-name">CLOSE FOCUSED PANEL (CONFIRMS IF LAST)</span></div>
+          <div className="sug-row"><span className="sug-sym">A &gt; B &gt; C + ENTER</span><span className="sug-name">RUN SEVERAL COMMANDS IN ORDER — E.G. TCS CN &gt; TCS FA NEW</span></div>
+          <div className="sug-row"><span className="sug-sym fn">SAVE NAME</span><span className="sug-name">KEEP THE LAST COMMAND · SAVE NAME = A &gt; B KEEPS THAT ONE · TYPE NAME TO RUN · DEL NAME REMOVES</span></div>
+          {saved.map((s) => <div key={s.name} className="sug-row"><span className="sug-sym">{s.name}</span><span className="sug-name">{s.cmd}</span></div>)}
           <div className="sug-row"><span className="sug-sym">` OR CTRL+K</span><span className="sug-name">FOCUS HERE · ESC CLEARS · ↑↓ HISTORY (50 KEPT)</span></div>
           <div className="sug-row"><span className="sug-sym fn">F1–F12</span><span className="sug-name">FUNCTION-KEY BAR MAP (CLICK OR PHYSICAL KEY)</span></div>
           <button className="ghost" style={{ margin: 12 }} onClick={() => setShowHelp(false)}>CLOSE ✕ (ESC)</button>
@@ -273,6 +314,19 @@ export default function CommandLine({
 
       {open && rows.length > 0 && !showHelp && (
         <div className="suggest" role="listbox" aria-label="Command suggestions">
+          {rows.some((r) => r.kind === "saved") && <div className="sug-head">SAVED COMMANDS</div>}
+          {rows.filter((r) => r.kind === "saved").map((r) => {
+            const gi = rows.indexOf(r);
+            return (
+              <div key={`c${r.saved!.name}`} role="option" aria-selected={gi === hi}
+                className={`sug-row${gi === hi ? " active" : ""}`}
+                onMouseDown={(e) => { e.preventDefault(); pickRow(r, false); }}>
+                <span className="sug-sym">{r.saved!.name}</span>
+                <span className="sug-name">{r.saved!.cmd}</span>
+                <span className="sug-meta">SAVED</span>
+              </div>
+            );
+          })}
           {rows.some((r) => r.kind === "sym") && <div className="sug-head">SECURITIES — TAB/ENTER TO COMPLETE</div>}
           {rows.filter((r) => r.kind === "sym").map((r) => {
             const gi = rows.indexOf(r);

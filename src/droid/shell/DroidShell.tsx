@@ -11,15 +11,15 @@ import { droidStore } from "../lib/droidStore";
 import { checkOpenPing } from "../lib/openAlarm";
 import { useIsDesktop, useIsTablet, useMounted } from "../lib/quotes";
 import RegisterSW from "./RegisterSW";
+import Icon, { type IconName } from "../ui/Icon";
 import InstallPrompt from "./InstallPrompt";
-import { ALL_DESKS } from "../lib/categories";
 
 const TABS = [
-  { href: "/home", label: "HOME", ico: "⌂" },
-  { href: "/markets", label: "MARKETS", ico: "▤" },
-  { href: "/watchlist", label: "WATCH", ico: "★" },
-  { href: "/research", label: "RESEARCH", ico: "◈" },
-  { href: "/ai", label: "AI", ico: "✦" },
+  { href: "/home", label: "TODAY", ico: "today" },
+  { href: "/markets", label: "MARKETS", ico: "markets" },
+  { href: "/watchlist", label: "WATCH", ico: "watch" },
+  { href: "/holdings", label: "PORTFOLIO", ico: "portfolio" },
+  { href: "/more", label: "DESKS", ico: "desks" },
 ] as const;
 
 const TITLES: Array<[RegExp, string]> = [
@@ -30,12 +30,19 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/s\//, "SECURITY"],
   [/^\/research\/.+/, "RESEARCH MODE"],
   [/^\/research/, "RESEARCH"],
-  [/^\/ai/, "ASK BULLION DROID"],
+  [/^\/ai/, "ASK AI"],
   [/^\/brief/, "MORNING BRIEF"],
-  [/^\/notifications/, "NOTIFICATIONS"],
-  [/^\/more/, "ALL DESKS"],
+  [/^\/notifications/, "ALERTS"],
+  [/^\/more/, "DESKS"],
   [/^\/search/, "SEARCH"],
+  [/^\/preferences/, "SETTINGS"],
+  [/^\/memos/, "NOTES"],
+  [/^\/chain/, "OPTION CHAIN"],
   [/^\/d\//, "DESK"],
+  [/^\/holdings/, "PORTFOLIO"],
+  [/^\/calendar/, "EVENT CALENDAR"],
+  [/^\/screener/, "NSE SCREENER"],
+  [/^\/wire/, "NEWS WIRE"],
   [/^\/fi\/bond\//, "BOND DETAIL"],
   [/^\/fi\/gsec/, "GOVERNMENT BONDS"],
   [/^\/fi\/screener/, "BOND SCREENER"],
@@ -43,10 +50,12 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/fi\/credit/, "CREDIT MONITOR"],
   [/^\/fi\/auctions/, "AUCTIONS"],
   [/^\/fi\/portfolio/, "PORTFOLIO RISK"],
+  [/^\/fi\/value/, "RELATIVE VALUE"],
+  [/^\/fi\/money/, "MONEY MARKET"],
   [/^\/fi/, "FIXED INCOME"],
 ];
 
-const TOP_LEVEL = new Set(["/home", "/markets", "/watchlist", "/research", "/ai"]);
+const TOP_LEVEL = new Set<string>(TABS.map((t) => t.href));
 
 export default function DroidShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || "/";
@@ -117,22 +126,24 @@ export default function DroidShell({ children }: { children: React.ReactNode }) 
     <div className="dx" data-lite={lite ? "1" : "0"} id="droid-root">
       <header className="dx-topbar">
         {showBack ? (
-          <button className="dx-iconbtn" aria-label="Back" onClick={() => router.back()}>
-            ←
+          <button className="dx-iconbtn" aria-label="Back" onClick={() => (window.history.length > 1 ? router.back() : router.push("/home"))}>
+            <Icon name="back" />
           </button>
         ) : (
           <span className="dx-brand" aria-hidden>
             <span className="dx-mark">◈</span>
-            {pathname === "/home" ? <span>DROID</span> : null}
           </span>
         )}
-        <span className={`dx-title${showBack ? "" : ""}`}>{title}</span>
+        <h1 className="dx-title">{title}</h1>
         {mode === "pro" ? <span className="dx-mode-chip">PRO</span> : null}
         <Link className="dx-iconbtn" href="/search" aria-label="Search securities and desks">
-          ⌕
+          <Icon name="search" />
         </Link>
-        <Link className="dx-iconbtn" href="/notifications" aria-label="Notifications">
-          ♢
+        <Link className="dx-iconbtn" href="/ai" aria-label="Ask AI">
+          <Icon name="ai" />
+        </Link>
+        <Link className="dx-iconbtn" href="/notifications" aria-label="Alerts">
+          <Icon name="bell" />
           {unread > 0 ? <span className="dx-dot" /> : null}
         </Link>
       </header>
@@ -141,40 +152,18 @@ export default function DroidShell({ children }: { children: React.ReactNode }) 
         {isTablet ? (
           <aside className="dx-rail" aria-label="Navigation rail">
             <nav className="dx-col" style={{ gap: 2 }}>
-              {TABS.map((t) => (
+              {[...TABS, { href: "/research", label: "RESEARCH", ico: "news" }, { href: "/ai", label: "ASK AI", ico: "ai" }].map((t) => (
                 <Link
                   key={t.href}
                   href={t.href}
                   className="dx-row"
-                  style={
-                    pathname.startsWith(t.href)
-                      ? { borderColor: "var(--dx-amber)", color: "var(--dx-amber)" }
-                      : undefined
-                  }
+                  style={pathname.startsWith(t.href) ? { borderColor: "var(--dx-amber)", color: "var(--dx-amber)" } : undefined}
                 >
-                  <span aria-hidden>{t.ico}</span>
-                  <span style={{ fontSize: 12.5, letterSpacing: "0.06em" }}>{t.label}</span>
-                </Link>
-              ))}
-              <Link href="/more" className="dx-row">
-                <span aria-hidden>☰</span>
-                <span style={{ fontSize: 12.5, letterSpacing: "0.06em" }}>ALL DESKS</span>
-              </Link>
-              <Link href="/brief" className="dx-row">
-                <span aria-hidden>☀</span>
-                <span style={{ fontSize: 12.5, letterSpacing: "0.06em" }}>MORNING BRIEF</span>
-              </Link>
-            </nav>
-            <div className="dx-h">RECENT DESKS</div>
-            <nav className="dx-col" style={{ gap: 2 }}>
-              {ALL_DESKS.slice(0, 6).map((d) => (
-                <Link key={d.m.id} href={`/d/${d.m.id}`} className="dx-row" style={{ minHeight: 42 }}>
-                  <span style={{ fontSize: 12 }}>{d.m.label}</span>
-                  <span className="dx-right dx-fnc" style={{ fontSize: 10 }}>{d.code}</span>
+                  <Icon name={t.ico as IconName} size={18} />
+                  <span style={{ letterSpacing: "0.06em" }}>{t.label}</span>
                 </Link>
               ))}
             </nav>
-            <div className="dx-note">SWIPE CONTENT TO MOVE BETWEEN SECTIONS.</div>
           </aside>
         ) : null}
 
@@ -185,10 +174,18 @@ export default function DroidShell({ children }: { children: React.ReactNode }) 
         {TABS.map((t) => {
           const on = pathname.startsWith(t.href);
           return (
-            <Link key={t.href} href={t.href} className={on ? "dx-on" : ""} aria-current={on ? "page" : undefined}>
-              <span className="dx-nav-ico" aria-hidden>
-                {t.ico}
-              </span>
+            <Link
+              key={t.href}
+              href={t.href}
+              className={on ? "dx-on" : ""}
+              aria-current={on ? "page" : undefined}
+              onClick={(e) => {
+                if (pathname !== t.href) return;
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              <Icon name={t.ico} />
               {t.label}
             </Link>
           );

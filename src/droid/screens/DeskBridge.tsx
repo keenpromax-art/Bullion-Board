@@ -1,6 +1,6 @@
 "use client";
 
-// DESK BRIDGE (spec §S11) — every one of the 86 desks, full screen, on a phone.
+// DESK BRIDGE (spec §S11) — every desk, full screen, on a phone.
 // Host bar: back · desk title+code · ticker picker · overflow (TERMINAL / AI).
 // DeskRenderer keeps its own panel chrome; nothing is forked.
 
@@ -17,7 +17,7 @@ import { store } from "@/lib/store";
 import { droidStore } from "../lib/droidStore";
 import { useApi, useMounted } from "../lib/quotes";
 import { localSymbols } from "../lib/search";
-import { ErrorState, Note, Skeleton } from "../ui/Pills";
+import { ErrorState, Skeleton } from "../ui/Pills";
 import Sheet, { ActionList } from "../ui/Sheet";
 
 const DeskRenderer = dynamic(() => import("@/components/terminal/DeskRenderer"), {
@@ -28,6 +28,23 @@ const DeskRenderer = dynamic(() => import("@/components/terminal/DeskRenderer"),
     </div>
   ),
 });
+
+// Desks that embed a terminal page would show its command bar and status line
+// inside the droid's own. Same origin, so hide them once the frame has loaded.
+function trimFrame(e: React.SyntheticEvent) {
+  try {
+    const doc = (e.target as HTMLIFrameElement).contentDocument;
+    if (!doc) return;
+    const style = doc.createElement("style");
+    style.textContent =
+      ".cmdbar,.statusbar,.ai-fab{display:none !important} *{min-width:0}" +
+      " .grid{grid-template-columns:minmax(0,1fr) !important} .cells{grid-template-columns:repeat(2,minmax(0,1fr)) !important}" +
+      " table.plain{display:block;max-width:100%;overflow-x:auto;white-space:nowrap}";
+    doc.head.appendChild(style);
+  } catch {
+    /* a cross-origin frame keeps its own chrome */
+  }
+}
 
 export default function DeskBridge({ funcId, initialSymbol }: { funcId: string; initialSymbol?: string }) {
   const router = useRouter();
@@ -128,7 +145,7 @@ export default function DeskBridge({ funcId, initialSymbol }: { funcId: string; 
     <div className="dx" id="droid-root">
       <div className="dx-bridge">
         <div className="dx-bridge-bar">
-          <button className="dx-iconbtn" aria-label="Back" onClick={() => router.back()}>
+          <button className="dx-iconbtn" aria-label="Back" onClick={() => (window.history.length > 1 ? router.back() : router.push("/more"))}>
             ←
           </button>
           <div style={{ minWidth: 0, flex: 1 }}>
@@ -142,7 +159,7 @@ export default function DeskBridge({ funcId, initialSymbol }: { funcId: string; 
           {!symbolLess ? (
             <button
               className="dx-btn dx-ghost"
-              style={{ minHeight: 34, fontSize: 11 }}
+             
               onClick={() => setPick(true)}
             >
               {symbol ? symbol.replace(/\.(NS|BO)$/, "") : "PICK SYMBOL"} ▾
@@ -155,7 +172,7 @@ export default function DeskBridge({ funcId, initialSymbol }: { funcId: string; 
           </button>
         </div>
 
-        <div className="dx-bridge-body" style={{ paddingTop: 8 }}>
+        <div className="dx-bridge-body" style={{ paddingTop: 8 }} onLoadCapture={trimFrame}>
           <DeskRenderer
             funcId={funcId}
             symbol={symbol}
@@ -172,10 +189,6 @@ export default function DeskBridge({ funcId, initialSymbol }: { funcId: string; 
             <button className="dx-pill" onClick={() => setMenu(true)}>⋯ MORE</button>
             <button className="dx-pill" onClick={() => router.push("/more")}>☰ ALL DESKS</button>
           </div>
-          <Note>
-            THIS IS THE SAME DESK CODE THE TERMINAL RUNS — NO MOBILE FORK, NO CAPABILITY GAP. DATA
-            GAPS RENDER THE DESK&apos;S OWN {`—`} CAVEATS.
-          </Note>
         </div>
       </div>
 
@@ -233,7 +246,7 @@ export default function DeskBridge({ funcId, initialSymbol }: { funcId: string; 
           {typed && (
             <button
               className="dx-btn"
-              style={{ minHeight: 32, padding: "0 12px", fontSize: 11.5 }}
+             
               onClick={() => commit(typed)}
             >
               GO

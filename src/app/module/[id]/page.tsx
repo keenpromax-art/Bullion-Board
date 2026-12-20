@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
+import { DEFAULT_TICKER } from "@/lib/watchlist";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MODULE_MAP, NEXUS_CHAT_URL, resolveFuncId } from "@/lib/modules";
 import { normalizeTicker, fmtINR, fmtPct, fmtNum } from "@/lib/utils";
@@ -29,6 +30,7 @@ import { LineChart, BarChart, AreaChart, HBars, Histogram, Donut, EquityDrawdown
 import OptionsStrategyDesk from "@/components/OptionsStrategyDesk";
 import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { buildDailyPlan } from "@/lib/deskplan";
+import BoardDesk, { BOARD_IDS } from "@/components/BoardDesks";
 import FixedIncomeDesk, { FI_IDS } from "@/components/fi/FixedIncomeDesk";
 
 const NEWS_FEED: Record<string, string> = {
@@ -107,7 +109,11 @@ function Shell({ code, symbol, onTicker, status, children, task, funcId }: {
 function useSymParam(): string {
   const sp = useSearchParams();
   const q = sp.get("symbol");
-  return normalizeTicker(q || store.getTicker());
+  // The saved ticker is only known in the browser, so it lands after the first
+  // paint; reading it during render made server and client markup disagree.
+  const [saved, setSaved] = useState(DEFAULT_TICKER);
+  useEffect(() => { setSaved(store.getTicker()); }, []);
+  return normalizeTicker(q || saved);
 }
 
 function useTaskParam(): string | null {
@@ -639,7 +645,16 @@ function Inner({ id }: { id: string }) {
     );
   }
 
-  // FIXED INCOME (120–131) — the same desk component used by workspace panels.
+  // Boards from 133 on: the same component the workspace panels use.
+  if (BOARD_IDS.has(id)) {
+    return (
+      <Shell code={code} symbol={symbol} onTicker={setSymbol} status={status} task={task} funcId={id}>
+        <BoardDesk id={id} symbol={symbol} />
+      </Shell>
+    );
+  }
+
+  // FIXED INCOME (120–132) — the same desk component used by workspace panels.
   // No equity ticker is applied: bonds are addressed by ISIN inside the desk.
   if (FI_IDS.has(id)) {
     return (

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { droidStore } from "../lib/droidStore";
+import { deskHref } from "../lib/categories";
 import { useApi, useMounted, type CompanyResp } from "../lib/quotes";
 import { num } from "../lib/format";
 import { H, Note, Skeleton, ErrorState, Badge } from "../ui/Pills";
@@ -129,10 +130,6 @@ export default function ResearchHub() {
 
   return (
     <div>
-      <H right={<button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 10 }} onClick={() => setPickOpen(true)}>＋ ADD</button>}>
-        RESEARCH HUB
-      </H>
-
       <div className="dx-inline">
         <Badge kind="fnc">COMPARE ≤4</Badge>
         <Badge kind="mute">{picked.length} PICKED</Badge>
@@ -143,7 +140,7 @@ export default function ResearchHub() {
 
       {picked.length >= 2 ? (
         <>
-          <H right={<button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 10 }} onClick={cmp.refresh}>⟳</button>}>
+          <H right={<button className="dx-btn dx-ghost" onClick={cmp.refresh}>⟳</button>}>
             COMPARE MATRIX
           </H>
           {cmp.loading ? (
@@ -206,7 +203,7 @@ export default function ResearchHub() {
           { id: "110", label: "OPTION CHAIN", hint: "PCR · MAX PAIN · OI" },
           { id: "40", label: "DIVIDEND DESK", hint: "YIELD & PAYOUT" },
         ].map((t) => (
-          <Link key={t.id} href={`/d/${t.id}`} className="dx-row">
+          <Link key={t.id} href={deskHref(t.id)} className="dx-row">
             <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
               <span className="dx-sym">{t.label}</span>
               <span className="dx-name">{t.hint}</span>

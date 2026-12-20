@@ -6,8 +6,9 @@
    - /_next/static and icons → cache-first (immutable by content hash).
    Dev is never cached (registration only happens in production). */
 
-const VERSION = "bullion-droid-v2";
+const VERSION = "bullion-droid-v5";
 const SHELL = "/home";
+const ALERTS = "bb-alerts"; // written by src/lib/alertRunner.ts
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -20,7 +21,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== ALERTS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -99,6 +100,38 @@ self.addEventListener("periodicsync", (event) => {
       .catch(() => undefined)
   );
 });
+
+// Price and day-move alerts while the app is closed. Chrome on Android wakes
+// this for an installed app, at times it picks, often once or twice a day.
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag !== "alerts-check") return;
+  event.waitUntil(checkAlerts().catch(() => undefined));
+});
+
+async function checkAlerts() {
+  const cache = await caches.open(ALERTS);
+  const stored = await cache.match("/__alerts/list");
+  if (!stored) return;
+  const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const list = (await stored.json()).filter((a) => !a.expires || a.expires >= today);
+  const old = await cache.match("/__alerts/hits");
+  const hits = old ? await old.json() : [];
+  for (const symbol of [...new Set(list.map((a) => a.symbol))]) {
+    const r = await fetch("/api/quote?symbol=" + encodeURIComponent(symbol), { cache: "no-store" }).catch(() => null);
+    const q = r && r.ok ? await r.json() : null;
+    const px = q && q.regularMarketPrice, pct = q && q.regularMarketChangePercent;
+    if (!(px > 0)) continue;
+    for (const a of list.filter((x) => x.symbol === symbol && !hits.some((h) => h.id === x.id))) {
+      const on = a.kind === "above" ? px >= a.value : a.kind === "below" ? px <= a.value
+        : typeof pct !== "number" ? false : a.kind === "pct_up" ? pct >= a.value : pct <= -a.value;
+      if (!on) continue;
+      const detail = "LAST " + px.toLocaleString("en-IN") + (typeof pct === "number" ? " · " + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%" : "");
+      hits.push({ id: a.id, detail, ts: Date.now() });
+      await self.registration.showNotification(a.title, { body: detail, tag: "bb-alert-" + a.id });
+    }
+  }
+  await cache.put("/__alerts/hits", new Response(JSON.stringify(hits)));
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

@@ -38,6 +38,7 @@ import { NbSeasonDesk, NbSmaDesk, NbCorrDesk, NbOptDesk, NbMoversDesk, NbVolDesk
 import { NotesMini } from "@/components/NotesDesk";
 import SettingsDesk from "./SettingsDesk";
 import { analyseChain, calcSuggestion, expiryToDays } from "@/lib/ochain";
+import BoardDesk, { BOARD_IDS } from "@/components/BoardDesks";
 import FixedIncomeDesk, { FI_IDS } from "@/components/fi/FixedIncomeDesk";
 
 // Central desk dispatcher for Panel.tsx. Renders the SAME desk components
@@ -70,8 +71,10 @@ export const SYMBOL_LESS = new Set([
   "76", "77", "78", "79", "80", "82", "83", "84",
   // 118 POLD — the subject is a person and a public register, not a security.
   "118",
-  // 120–131 FIXED INCOME — bonds are addressed by ISIN, not an equity ticker.
-  "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131",
+  // 120–132 FIXED INCOME — bonds are addressed by ISIN, not an equity ticker.
+  "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "132",
+  // Boards that cover a list or a whole market.
+  "133", "135", "136", "137", "138", "139", "140", "141",
 ]);
 
 function DeskHead({ funcId, symbol }: { funcId: string; symbol: string }) {
@@ -326,7 +329,6 @@ function FrameDesk({ src, label }: { src: string; label: string }) {
       <iframe
         src={src}
         title={label}
-        loading="lazy"
       />
     </div>
   );
@@ -561,8 +563,7 @@ export default function DeskRenderer({ funcId, symbol, task, onOpen, onExpand, o
   // isolated iframes for the rest (no viewport assumptions, no rewrites).
   if (funcId === "110") return <OChainMini symbol={sym} />;
   if (funcId === "111") return <MacroMini />;
-  if (funcId === "101") return <FrameDesk src={`/portfolio?symbol=${encodeURIComponent(sym)}`} label="PORTFOLIO BLOTTER" />;
-  if (funcId === "102") return <FrameDesk src={`/alerts?symbol=${encodeURIComponent(sym)}`} label="PRICE ALERTS" />;
+  if (BOARD_IDS.has(id)) return <BoardDesk id={id} symbol={sym} onOpen={onOpen} />;
   if (funcId === "103") return <FrameDesk src={`/compare?symbol=${encodeURIComponent(sym)}`} label="SECURITY COMPARE" />;
   if (funcId === "104") return <FrameDesk src={`/corr?symbol=${encodeURIComponent(sym)}`} label="CORRELATION MATRIX" />;
   if (funcId === "105") return <SeasonDesks symbol={sym} />;
@@ -584,7 +585,7 @@ export default function DeskRenderer({ funcId, symbol, task, onOpen, onExpand, o
 
   if (id === "38") return <FrameDesk src="/macro" label="GLOBAL MACRO DASHBOARD" />;
 
-  if (NEWS_FEED[id]) return <div className="grid" style={{ gap: 10 }}><DeskHead funcId={id} symbol={sym} /><NewsDesk symbol={sym} feed={NEWS_FEED[id]} title={mod.label.toUpperCase()} initialQ={NEWS_INITQ[id]} /></div>;
+  if (NEWS_FEED[id]) return <div className="grid" style={{ gap: 10 }}><DeskHead funcId={id} symbol={sym} /><NewsDesk symbol={sym} feed={NEWS_FEED[id]} title={mod.label.toUpperCase()} initialQ={NEWS_INITQ[id]} onOpen={onOpen} /></div>;
   if (id === "35") return <div className="grid" style={{ gap: 10 }}><DeskHead funcId={id} symbol={sym} /><SectorDesk symbol={sym} onOpen={onOpen ? (f, s) => onOpen(f, s) : undefined} /></div>;
   if (MARKET_IDS.has(id)) return <div className="grid" style={{ gap: 10 }}><DeskHead funcId={id} symbol={sym} /><MarketDesk /></div>;
   if (SCREENER_KIND[id]) return <div className="grid" style={{ gap: 10 }}><DeskHead funcId={id} symbol={sym} /><ScreenerDesk kind={SCREENER_KIND[id]} /></div>;

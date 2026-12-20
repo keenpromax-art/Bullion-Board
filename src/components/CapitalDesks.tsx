@@ -1,5 +1,6 @@
 "use client";
 
+import { ExportButton } from "@/components/ExportKit";
 import { ReadNoteGate } from "@/components/DeskPlanGate";
 import { useEffect, useState } from "react";
 import { LineChart, BarChart, Donut, HBars } from "./charts";
@@ -142,28 +143,6 @@ export function ANRDesk({ symbol }: { symbol: string }) {
     finally { setAiWhyLoading(false); }
   }
 
-  function exportCSV() {
-    const esc = (v: unknown) => {
-      const s = String(v ?? "");
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [`STREET,${symbol}`,
-      "PERIOD,STRONG_BUY,BUY,HOLD,SELL,STRONG_SELL,BUY_PCT",
-      ...t.map((r: any) => [r.period, r.strongBuy, r.buy, r.hold, r.sell, r.strongSell, buyPctOf(r).toFixed(1)].map(esc).join(",")),
-      `ESTIMATES,${symbol}`,
-      "PERIOD,END_DATE,EPS_AVG,EPS_LO,EPS_HI,REV_CR,GROWTH_PCT,UP30D,DOWN30D",
-      ...(data.estimates ?? []).map((x: any) => [x.period, x.endDate, x.epsAvg, x.epsLow, x.epsHigh, x.revAvg ? Math.round(x.revAvg / 1e7) : "", x.growthPct, x.up30d, x.down30d].map(esc).join(",")),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${symbol}-ANR.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
-
   async function runCompare() {
     const syms = [cmpA.trim().toUpperCase(), cmpB.trim().toUpperCase()].filter(Boolean).slice(0, 2);
     if (!syms.length) return;
@@ -241,7 +220,12 @@ export function ANRDesk({ symbol }: { symbol: string }) {
       <div className="panel">
         <p className="p-head">Street table — counts by period (click headers to sort)</p>
         <div className="toolbar" style={{ marginBottom: 8 }}>
-          <button className="ghost" onClick={exportCSV}>↓ CSV — STREET + ESTIMATES</button>
+          <ExportButton desk="112" name={`${symbol} street and estimates`} build={() => [
+            { name: "STREET", head: ["PERIOD", "STRONG_BUY", "BUY", "HOLD", "SELL", "STRONG_SELL", "BUY_PCT"],
+              rows: t.map((r: any) => [r.period, r.strongBuy, r.buy, r.hold, r.sell, r.strongSell, Number(buyPctOf(r).toFixed(1))]) },
+            { name: "ESTIMATES", head: ["PERIOD", "END_DATE", "EPS_AVG", "EPS_LO", "EPS_HI", "REV_CR", "GROWTH_PCT", "UP30D", "DOWN30D"],
+              rows: (data.estimates ?? []).map((x: any) => [x.period, x.endDate, x.epsAvg, x.epsLow, x.epsHigh, x.revAvg ? Math.round(x.revAvg / 1e7) : null, x.growthPct, x.up30d, x.down30d]) },
+          ]} />
         </div>
         <div className="scrollx">
           <table className="plain">

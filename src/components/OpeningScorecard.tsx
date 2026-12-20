@@ -7,7 +7,8 @@
 // flattering figure without the one that disciplines it.
 
 import { useMemo, useState } from "react";
-import { Cell, downloadCSV, f2, f3, toneClass } from "./OpeningDesk";
+import { Cell, f2, f3, toneClass } from "./OpeningDesk";
+import { ExportButton } from "./ExportKit";
 import type { HeadlineWire, HistoryWire } from "./OpeningDesk";
 
 const VERDICT_TEXT: Record<string, string> = {
@@ -433,11 +434,11 @@ function SessionLog({ h }: { h: HistoryWire }) {
         {["ALL", "GREEN", "RED", "FLAT", "CONFLICT"].map((s) => (
           <button key={s} className={`pill${filter === s ? " active" : ""}`} onClick={() => setFilter(s)}>{s}</button>
         ))}
-        <button className="ghost" style={{ marginLeft: "auto" }} onClick={() => downloadCSV(
-          "opening-scorecard.csv",
-          ["DATE", "EDGE", "EXPECTED_GAP_PCT", "COVERAGE", "STALE_SHARE", "VERDICT", "REGIME", "CONFLICT", "GAP_PCT", "DAY_PCT", "GAP_OUTCOME", "DAY_OUTCOME"],
-          rows.map((r) => [r.date, r.edge, r.egap, r.coverage, r.staleShare, r.verdict, r.regime, r.conflict, r.gapPct, r.dayPct, r.gapOutcome, r.dayOutcome])
-        )}>↓ CSV</button>
+        <span style={{ flex: 1 }} />
+        <ExportButton desk="109" name="Opening scorecard" build={() => ({
+          head: ["DATE", "EDGE", "EXPECTED_GAP_PCT", "COVERAGE", "STALE_SHARE", "VERDICT", "REGIME", "CONFLICT", "GAP_PCT", "DAY_PCT", "GAP_OUTCOME", "DAY_OUTCOME"],
+          rows: rows.map((r) => [r.date, r.edge, r.egap, r.coverage, r.staleShare, r.verdict, r.regime, r.conflict, r.gapPct, r.dayPct, r.gapOutcome, r.dayOutcome]),
+        })} />
       </div>
       <div className="scrollx">
         <table className="plain">

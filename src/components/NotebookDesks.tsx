@@ -7,7 +7,7 @@ import { store } from "@/lib/store";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { rangeTable } from "@/lib/notebook";
 import { HBars, BarChart, Donut, Histogram } from "@/components/charts";
-import { downloadCSV } from "@/components/ModuleDesks";
+import { ExportButton } from "@/components/ExportKit";
 
 // Notebook desks 76-84 — TS port of Stocks_Final.ipynb (live Yahoo tape).
 // Anatomy: cells strip -> p-head panels -> verdict banner -> faint footnotes.
@@ -116,19 +116,10 @@ export function NbSeasonDesk() {
       <div className="toolbar">
         <Pills opts={["FO", "ALL"]} val={u} set={setU} />
         <button className="ghost" onClick={reload}>↻ RETRY</button>
-        <button
-          className="ghost"
-          onClick={() =>
-            downloadCSV(
-              `seasonality_${data?.monthName?.toLowerCase() ?? "month"}_${u.toLowerCase()}.csv`,
-              ["#", "TICKER", "LTP", "WIN_RATE_PCT", "AVG_RETURN_PCT", "STD_DEV_PCT", "SHARPE", "SKEW", "MAX_PCT", "MIN_PCT", "YEARS"],
-              rows.map((r: any, i: number) => [i + 1, r.sym, r.ltp, r.win, r.avg, r.sd, r.sharpe, r.skew, r.max, r.min, r.n])
-            )
-          }
-          title="Download every row that passed, not just the 100 shown"
-        >
-          ⤓ CSV {rows.length} ROWS
-        </button>
+        <ExportButton desk="76" name={`Seasonality ${data?.monthName ?? ""} ${u}`} note="Download every row that passed, not just the 100 shown" disabled={!rows.length} build={() => ({
+          head: ["#", "TICKER", "LTP", "WIN_RATE_PCT", "AVG_RETURN_PCT", "STD_DEV_PCT", "SHARPE", "SKEW", "MAX_PCT", "MIN_PCT", "YEARS"],
+          rows: rows.map((r: any, i: number) => [i + 1, r.sym, r.ltp, r.win, r.avg, r.sd, r.sharpe, r.skew, r.max, r.min, r.n]),
+        })} />
         <span className="faint" style={{ fontSize: 10.5 }}>ALL {data?.universe ?? "—"} F&O NAMES, NO CAP · "ALL" = FULL NSE WATCHLIST (SLOW)</span>
       </div>
       {loading && <p className="muted">SCANNING 10Y MONTHLY TAPE…</p>}
@@ -194,7 +185,7 @@ export function NbSeasonDesk() {
             <p className="faint" style={{ fontSize: 10.5 }}>
               RET = PCT_CHANGE ACROSS MONTH-END CLOSES, {data.monthName?.toUpperCase()} ONLY · SHARPE = AVG/STD (SAMPLE, NOT ANNUALISED —
               IT IS A RATIO OF TWO MONTHLY FIGURES) · MIN_YEARS=5 · LTP = LAST DAILY CLOSE ·
-              SHOWING {Math.min(rows.length, 100)} OF {rows.length} · CSV EXPORTS ALL {rows.length}
+              SHOWING {Math.min(rows.length, 100)} OF {rows.length} · EXPORT HOLDS ALL {rows.length}
             </p>
           </div>
           <AiBlock id="76" label="Seasonality Scanner" context={`SCORING MONTH ${data.monthName?.toUpperCase()} (M${data.targetMonth}, NEXT CALENDAR MONTH) SCORED ${data.count} OF ${data.universe} REQUESTED SKIPPED ${data.skipped?.count ?? 0} TOP ${rows.slice(0, 5).map((r: any) => `${r.sym} SH ${r.sharpe} AVG ${r.avg}% WIN ${r.win}% YRS ${r.n}`).join(" | ")}`} />
@@ -221,19 +212,10 @@ export function NbSmaDesk() {
       <div className="toolbar">
         <Pills opts={["FO", "ALL"]} val={u} set={setU} />
         <button className="ghost" onClick={reload}>↻ RETRY</button>
-        <button
-          className="ghost"
-          onClick={() =>
-            downloadCSV(
-              `sma_crossover_${u.toLowerCase()}.csv`,
-              ["#", "TICKER", "LAST", "SMA_50", "SMA_200", "DIFF_PCT", "DAYS_SINCE_CROSS", "CROSS_STATUS", "SIGNAL"],
-              allRows.map((r: any, i: number) => [i + 1, r.sym, r.price, r.s50, r.s200, r.diffPct, r.daysSince, r.status, r.signal])
-            )
-          }
-          title="Every symbol that produced a reading — neutral rows included, not just the actionable ones"
-        >
-          ⤓ CSV {allRows.length} ROWS
-        </button>
+        <ExportButton desk="77" name={`SMA crossover ${u}`} note="Every symbol that produced a reading — neutral rows included, not just the actionable ones" disabled={!allRows.length} build={() => ({
+          head: ["#", "TICKER", "LAST", "SMA_50", "SMA_200", "DIFF_PCT", "DAYS_SINCE_CROSS", "CROSS_STATUS", "SIGNAL"],
+          rows: allRows.map((r: any, i: number) => [i + 1, r.sym, r.price, r.s50, r.s200, r.diffPct, r.daysSince, r.status, r.signal]),
+        })} />
       </div>
       {loading && <p className="muted">SCANNING 2Y TAPE…</p>}
       {err && <p className="neg">ERR: {err} <button className="ghost" onClick={reload}>RETRY</button></p>}
@@ -295,7 +277,7 @@ export function NbSmaDesk() {
             <p className="faint" style={{ fontSize: 10.5 }}>
               SMA = SIMPLE MEAN 50/200 · THE NOTEBOOK&apos;S PROXIMITY BRANCHES ARE INVERTED AND ARE CORRECTED HERE: 50 ABOVE 200 IS
               BULLISH, SO IT READS APPROACHING BULLISH, NOT BEARISH · SHOWING {rows.length} ACTIONABLE OF {allRows.length} READINGS
-              {skips ? ` · ${skips.count} SKIPPED, SEE ABOVE` : ""} · NEUTRAL ROWS HIDDEN ON SCREEN BUT INCLUDED IN THE CSV
+              {skips ? ` · ${skips.count} SKIPPED, SEE ABOVE` : ""} · NEUTRAL ROWS HIDDEN ON SCREEN BUT INCLUDED IN THE EXPORT
             </p>
           </div>
           <AiBlock id="77" label="SMA Crossover Screener" context={`AT-CROSS ${rows.filter((r) => r.status.startsWith("AT")).slice(0, 8).map((r: any) => `${r.sym} ${r.status}`).join(" | ") || "NONE"}`} />
@@ -520,19 +502,10 @@ export function NbMoversDesk() {
             {windows.map((x) => `${x.win}: ${x.ranked} RANKED · MEDIAN SPAN ${x.medianSpan}d (LIMIT ${x.spanLimit}d)`).join(" · ")}
           </span>
         )}
-        <button
-          className="ghost"
-          onClick={() =>
-            downloadCSV(
-              `movers_${w.toLowerCase()}_${u.toLowerCase()}.csv`,
-              ["TICKER", "LAST", "PREV_CLOSE", "CHG_PCT", "SPAN_CALENDAR_DAYS", "AS_OF"],
-              allRows.map((r: any) => [r.sym, r.price, r.prevClose, r.chg, r.spanDays, r.date])
-            )
-          }
-          title="Every symbol that produced a reading — the full ranked list, not just the 20 rows shown"
-        >
-          ⤓ CSV {allRows.length} ROWS
-        </button>
+        <ExportButton desk="80" name={`Movers ${w} ${u}`} note="Every symbol that produced a reading — the full ranked list, not just the 20 rows shown" disabled={!allRows.length} build={() => ({
+          head: ["TICKER", "LAST", "PREV_CLOSE", "CHG_PCT", "SPAN_CALENDAR_DAYS", "AS_OF"],
+          rows: allRows.map((r: any) => [r.sym, r.price, r.prevClose, r.chg, r.spanDays, r.date]),
+        })} />
       </div>
       {loading && <p className="muted">RANKING {u === "FO" ? 209 : "FULL NSE"}…</p>}
       {err && <p className="neg">ERR: {err} <button className="ghost" onClick={reload}>RETRY</button></p>}
@@ -853,22 +826,14 @@ export function NbVolDesk({ symbol }: { symbol: string }) {
             {monthly.some((r) => r.projLow !== null) ? <Tbl rows={monthly} tf="M" /> : <p className="muted">NOT ENOUGH MONTHLY DATA — {moCount} MONTHS FROM {bars.length} BARS.</p>}
           </div>
           <div className="toolbar">
-            <button
-              className="ghost"
-              onClick={() =>
-                downloadCSV(
-                  `volrange_${symbol.replace(/[^A-Z0-9]/gi, "_").toUpperCase()}.csv`,
-                  ["TIMEFRAME", "WINDOW", "BARS_USED", "UP_BARS", "DOWN_BARS", "AVG_SWING_PCT", "AVG_UP_PCT", "AVG_DOWN_PCT", "PROJ_LOW", "PROJ_HIGH"],
-                  [
+            <ExportButton desk="81" name={`Volatility range ${symbol}`} build={() => ({
+          head: ["TIMEFRAME", "WINDOW", "BARS_USED", "UP_BARS", "DOWN_BARS", "AVG_SWING_PCT", "AVG_UP_PCT", "AVG_DOWN_PCT", "PROJ_LOW", "PROJ_HIGH"],
+          rows: [
                     ...daily.map((r) => ["D", r.window, r.n, r.upN, r.downN, r.avgSwing, r.avgUp, r.avgDown, r.projLow, r.projHigh]),
                     ...weekly.map((r) => ["W", r.window, r.n, r.upN, r.downN, r.avgSwing, r.avgUp, r.avgDown, r.projLow, r.projHigh]),
                     ...monthly.map((r) => ["M", r.window, r.n, r.upN, r.downN, r.avgSwing, r.avgUp, r.avgDown, r.projLow, r.projHigh]),
-                  ]
-                )
-              }
-            >
-              ⤓ CSV ALL WINDOWS
-            </button>
+                  ],
+        })} />
           </div>
           <p className="faint" style={{ fontSize: 10.5 }}>
             SWING = (H-L)/L% · UP/DN = MEAN OF SIGNED BARS ONLY, SO UP AND DN HAVE DIFFERENT
@@ -1068,17 +1033,15 @@ export function NbTerminalDesk() {
     return `${tone} · BREADTH ${(breadth * 100).toFixed(0)}% UP 1W · MED MOM RANK ${fmt(med, 1)} · MED HV20 ${fmt(medHv, 1)}% · DTE ${data.daysToExpiry} · COVERED ${data.count}/${data.requested}`;
   }, [rows, data, hvHist]);
 
-  const csv = () =>
-    downloadCSV(
-      `nse_terminal_${data?.seaName?.toLowerCase() ?? "month"}_${u.toLowerCase()}.csv`,
-      ["RANK_SUM", "TICKER", "SECTOR", "LTP", "D1_PCT", "W1_PCT", "M1_PCT", "M3_PCT", "M6_PCT", "Y1_PCT",
+  const exportRows = () => ({
+      head: ["RANK_SUM", "TICKER", "SECTOR", "LTP", "D1_PCT", "W1_PCT", "M1_PCT", "M3_PCT", "M6_PCT", "Y1_PCT",
         "NB_RSI_14", "HV20_ANN_PCT", "ATR_14", "BB_POS_PCT", "BB_WIDTH_PCT", "STOCH_K", "STOCH_D", "Z20",
         "ABOVE_SMA20", "ABOVE_SMA50", "ABOVE_SMA200", "GOLDEN_CROSS", "MACD_BULL", "MACD_HIST",
         "PCT_FROM_52W_HIGH", "PCT_FROM_52W_LOW", "DD_CUR_PCT", "DD_MAX_PCT",
         "SHARPE", "SORTINO", "CALMAR", "BETA_1Y", "VOL_RATIO_20", "SIG_COUNT_6",
         "STRADDLE_PROXY_PCT", "EXPECTED_MOVE_PCT",
         "SEA_AVG_PCT", "SEA_WIN_PCT", "SEA_SHARPE", "SEA_MAX_PCT", "SEA_MIN_PCT", "SEA_YEARS", "BARS"],
-      rows.map((r: any) => [
+      rows: rows.map((r: any) => [
         r.mom, r.sym, r.sec, r.ltp, r.d1, r.w1, r.m1, r.m3, r.m6, r.y1,
         r.rsi, r.hv, r.atr, r.bbPos, r.bbWidth, r.stochK, r.stochD, r.z,
         r.a20, r.a50, r.a200, r.golden, r.macdBull, r.macdHist,
@@ -1087,8 +1050,8 @@ export function NbTerminalDesk() {
         r.straddlePct, r.emPct,
         r.sea?.avg ?? null, r.sea?.wr ?? null, r.sea?.sharpe ?? null,
         r.sea?.max ?? null, r.sea?.min ?? null, r.sea?.n ?? null, r.bars,
-      ])
-    );
+      ]),
+  });
 
   return (
     <div className="grid" style={{ gap: 10 }}>
@@ -1098,7 +1061,7 @@ export function NbTerminalDesk() {
         <Pills opts={["OVERVIEW", "MOMENTUM", "OPTIONS", "TECHNICAL", "RISK", "SEASONALITY", "SECTOR", "ALL"]} val={tab} set={setTab} />
         <input className="box" value={q} onChange={(e) => setQ(e.target.value.toUpperCase())} placeholder="FILTER…" style={{ maxWidth: 130 }} />
         <button className="ghost" onClick={reload}>↻ RETRY</button>
-        <button className="ghost" onClick={csv} disabled={!rows.length} title="Every covered row, all 28 metrics, gaps left blank">⤓ CSV {rows.length} ROWS</button>
+        <ExportButton desk="84" name={`NSE terminal ${u}`} disabled={!rows.length} note="Every covered row, all metrics, gaps left blank" build={exportRows} />
       </div>
       {loading && <p className="muted">COMPUTING 28-METRIC BOARD… (30-60S FIRST HIT)</p>}
       {err && <p className="neg">ERR: {err} <button className="ghost" onClick={reload}>RETRY</button></p>}
@@ -1408,7 +1371,7 @@ export function NbTerminalDesk() {
                 </table>
               </div>
               <p className="faint" style={{ fontSize: 10.5 }}>
-                SHOWING {Math.min(rows.length, 150)} OF {rows.length} · CSV EXPORTS ALL {rows.length} WITH EVERY METRIC ·
+                SHOWING {Math.min(rows.length, 150)} OF {rows.length} · EXPORT HOLDS ALL {rows.length} WITH EVERY METRIC ·
                 {data.skipped?.count ? `${data.skipped.count} REQUESTED SYMS ARE NOT IN THIS TABLE AT ALL — SEE SKIPPED ABOVE · ` : ""}
                 EVERY — IS A GENUINE GAP, NOT A ZERO
               </p>

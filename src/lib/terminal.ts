@@ -28,12 +28,14 @@ export const FUNC_CODES: Record<string, string> = {
   "105": "SEAS", "106": "EVTS", "107": "BRTH",   "108": "CALC", "109": "PRE",
   "110": "OC", "111": "IND", "112": "ANR", "113": "CAST", "114": "NEXUS",
   "115": "BOOK", "116": "WLD", "117": "FIL", "118": "POLD",
-  // Fixed Income division (120–131). Aliases below share a target desk:
+  // Fixed Income division (120–132). Aliases below share a target desk:
   // TBILL→122, DUR/DV01→125, SPREAD→123, FRA→126, FIRISK→129,
   // GLOBAL→130. Primary codes stay 1:1 for funcCode() display.
   "120": "FI", "121": "YCRV", "122": "GSEC", "123": "CORP",
   "124": "CREDIT", "125": "BVAL", "126": "SWAP", "127": "AUCTION",
-  "128": "MM", "129": "FIPORT", "130": "GFI", "131": "FIRESEARCH",
+  "128": "MM", "129": "FIPORT", "130": "GFI", "131": "FIRESEARCH", "132": "FIRV",
+  "133": "CAL", "134": "XPRT", "135": "SCRN", "136": "RISK", "137": "MON",
+  "138": "FXCM", "139": "FUND", "140": "FLOW", "141": "SRC",
 };
 
 export const CODE_TO_ID: Record<string, string> = Object.fromEntries(
@@ -44,6 +46,7 @@ export const CODE_TO_ID: Record<string, string> = Object.fromEntries(
 Object.assign(CODE_TO_ID, {
   TBILL: "122", SDL: "122", DUR: "125", DV01: "125", SPREAD: "123",
   FRA: "126", FIRISK: "129", GLOBAL: "130", FIXEDINCOME: "120",
+  CARRY: "132", ROLL: "132", LIQ: "128", TREPS: "128",
 });
 
 export function funcCode(id: string): string {

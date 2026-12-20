@@ -93,7 +93,10 @@ export interface Note {
   id: number;
   title: string;
   content: string;
+  /** First linked security, kept so older builds still read the note. */
   ticker: string | null;
+  /** Every linked security. Absent on notes written before linking. */
+  tickers?: string[];
   tags: string[];
   pinned: boolean;
   created: string;

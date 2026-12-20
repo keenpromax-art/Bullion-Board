@@ -4,7 +4,7 @@
 // stats + signal grid, then eight swipeable tabs. All data comes from the
 // existing /api surface; every metric with no data renders as "—".
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { store } from "@/lib/store";
 import { RANGES, useCompany, useHistory, useQuotes } from "../lib/quotes";
@@ -66,7 +66,8 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
   const profile = company.data?.profile ?? null;
   const d = company.data?.derived;
 
-  const [star, setStar] = useState(() => droidStore.inAnyList(symbol));
+  const [star, setStar] = useState(false);
+  useEffect(() => setStar(droidStore.inAnyList(symbol)), [symbol]);
   const toggleStar = () => {
     droidStore.toggleSymbol("wl-main", symbol);
     setStar(droidStore.inAnyList(symbol));
@@ -82,7 +83,7 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
     if (a.sheet === "watch") return toggleStar();
     if (a.sheet === "compare") return router.push(`/research?compare=${encodeURIComponent(symbol)}`);
     if (a.funcId) return router.push(`/d/${a.funcId}?symbol=${encodeURIComponent(symbol)}`);
-    if (a.href) return router.push(a.href);
+    if (a.href) return router.push(`${a.href}?symbol=${encodeURIComponent(symbol)}`);
   };
 
   const snap: TechSnapshot | null = useMemo(
@@ -182,7 +183,7 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
     { label: "BETA (YF)", value: num(beta, 2), term: "BETA", ctx: { symbol, desk: "SECURITY" } },
     { label: "MA 50", value: num(profile?.price?.ma50, 2) },
     { label: "MA 200", value: num(profile?.price?.ma200, 2) },
-    { label: "MKT CAP", value: d?.mktCap != null ? `₹${cr(d.mktCap)}` : "—" },
+    { label: "MKT CAP", value: d?.mktCap != null ? cr(d.mktCap) : "—" },
     { label: "P/E (TRAIL)", value: num(d?.trailPE ?? profile?.valuation?.trailPE, 1), term: "P/E RATIO" },
     { label: "DIV YIELD", value: d?.yieldPct != null ? `${d.yieldPct.toFixed(2)}%` : "—" },
     { label: "PREV CLOSE", value: num(profile?.price?.prevClose ?? q?.regularMarketPrice ?? null, 2) },
@@ -284,14 +285,6 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
             {baseSym(symbol)} · {profile?.exchange ?? "NSE"} · {qt.ts ? `UPD ${istStamp(new Date(qt.ts))}` : "LOADING…"}
           </span>
         </div>
-        <div className="dx-col" style={{ gap: 6, alignItems: "flex-end" }}>
-          <button className="dx-btn dx-ghost" style={{ minHeight: 34, fontSize: 14 }} onClick={toggleStar} aria-label="Toggle watchlist">
-            {star ? "★ SAVED" : "☆ SAVE"}
-          </button>
-          <button className="dx-btn dx-ghost" style={{ minHeight: 30, fontSize: 11 }} onClick={() => router.back()}>
-            ‹ BACK
-          </button>
-        </div>
       </div>
 
       <div className="dx-inline" style={{ marginTop: 8 }}>
@@ -312,7 +305,7 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
             className={`dx-pill${a.sheet === "watch" && star ? " dx-on" : ""}${a.tab && aliasTab(a.tab) === tab ? " dx-on" : ""}`}
             onClick={() => runQuick(a)}
           >
-            <span aria-hidden>{a.icon}</span> {a.label}
+            <span aria-hidden>{a.icon}</span> {a.sheet === "watch" && star ? "WATCHING" : a.label}
           </button>
         ))}
       </div>
@@ -327,10 +320,10 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
         open={fabOpen}
         onToggle={setFabOpen}
         items={[
-          { key: "alert", label: "PRICE ALERT", icon: "⏰", onClick: () => setAlertOpen(true) },
+          { key: "alert", label: "PRICE ALERT", icon: "◷", onClick: () => setAlertOpen(true) },
           { key: "star", label: star ? "UNWATCH" : "WATCH", icon: star ? "★" : "☆", onClick: toggleStar },
           { key: "ai", label: "ASK AI", icon: "✦", onClick: () => setTab("ai") },
-          { key: "news", label: "NEWS", icon: "📰", onClick: () => setTab("news") },
+          { key: "news", label: "NEWS", icon: "▤", onClick: () => setTab("news") },
           {
             key: "chain",
             label: "OPEN TERMINAL",

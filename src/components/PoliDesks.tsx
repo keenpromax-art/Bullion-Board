@@ -21,7 +21,7 @@ import { BarChart, HBars, LineChart } from "@/components/charts";
 import { funcCode } from "@/lib/terminal";
 import { store } from "@/lib/store";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
-import { downloadCSV } from "@/components/ModuleDesks";
+import { ExportButton } from "@/components/ExportKit";
 import type { HouseFiling, SenateIndexRow, UkClass, UkInterest, UkMember } from "@/lib/politicians";
 
 const ID = "118";
@@ -753,26 +753,10 @@ function UkPanel() {
                   <a className="ghost" href={reg.doc} target="_blank" rel="noopener noreferrer" style={{ padding: "9px 16px", textDecoration: "none" }}>
                     OFFICIAL REGISTER PAGE ↗
                   </a>
-                  <button
-                    className="ghost"
-                    onClick={() =>
-                      downloadCSV(
-                        `uk_register_${picked.id}`,
-                        ["CATEGORY", "CLASS", "ENTITY", "AMOUNT_GBP", "REGISTERED", "AMENDED", "TEXT"],
-                        reg.interests.map((i) => [
-                          i.category,
-                          i.cls,
-                          i.entity ?? "",
-                          i.amount ?? "",
-                          i.registered ?? "",
-                          i.amended ?? "",
-                          i.text.replace(/\s+/g, " "),
-                        ])
-                      )
-                    }
-                  >
-                    EXPORT CSV
-                  </button>
+                  <ExportButton desk="118" name={`UK register ${picked.name}`} build={() => ({
+                    head: ["CATEGORY", "CLASS", "ENTITY", "AMOUNT_GBP", "REGISTERED", "AMENDED", "TEXT"],
+                    rows: reg.interests.map((i) => [i.category, i.cls, i.entity, i.amount, i.registered, i.amended, i.text.replace(/\s+/g, " ")]),
+                  })} />
                 </div>
               </div>
               <div style={{ marginTop: 10 }}>
@@ -1060,22 +1044,13 @@ function IndiaPanel() {
                 <a className="ghost" href={c.doc} target="_blank" rel="noopener noreferrer" style={{ padding: "9px 16px", textDecoration: "none" }}>
                   OFFICIAL AFFIDAVIT PAGE ↗
                 </a>
-                <button
-                  className="ghost"
-                  onClick={() =>
-                    downloadCSV(
-                      `adr_declarations_${c.id}`,
-                      ["ELECTION", "DECLARED_ASSETS_INR", "BAND", "DECLARED_CASES"],
-                      (
-                        c.history.length
-                          ? c.history
-                          : [{ election: roster.data?.electionLabel ?? "current", assets: c.assets, band: c.assetsBand, cases: c.cases }]
-                      ).map((h) => [h.election, h.assets ?? "", h.band ?? "", h.cases ?? ""])
-                    )
-                  }
-                >
-                  EXPORT DECLARATIONS CSV
-                </button>
+                <ExportButton desk="118" name={`Declarations ${c.name}`} build={() => ({
+                  head: ["ELECTION", "DECLARED_ASSETS_INR", "BAND", "DECLARED_CASES"],
+                  rows: (c.history.length
+                    ? c.history
+                    : [{ election: roster.data?.electionLabel ?? "current", assets: c.assets, band: c.assetsBand, cases: c.cases }]
+                  ).map((h) => [h.election, h.assets, h.band, h.cases]),
+                })} />
               </div>
 
               <div style={{ marginTop: 10 }}>

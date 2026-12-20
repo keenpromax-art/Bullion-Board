@@ -1,29 +1,32 @@
 "use client";
 
-// MORE (spec §S10) — 86 desks in 7 groups, in-drawer search, ★ favorites,
+// MORE (spec §S10) — every desk in groups, in-drawer search, ★ favorites,
 // mode switch (SIMPLE/PRO/TERMINAL), Lite toggle, settings, about.
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { store } from "@/lib/store";
 import { droidStore } from "../lib/droidStore";
 import { useMounted } from "../lib/quotes";
 import type { DroidMode } from "../lib/types";
-import { ALL_DESKS, DESK_GROUPS, GROUP_BLURB, GROUP_ICON, GROUP_ORDER } from "../lib/categories";
+import { ALL_DESKS, deskHref, DESK_GROUPS, GROUP_BLURB, GROUP_ORDER } from "../lib/categories";
 import { H, Note } from "../ui/Pills";
+import Tiles, { ASSET_TILES, TOOL_TILES, type Tile } from "../ui/Tiles";
 
-const MODES: Array<{ id: DroidMode; label: string; hint: string }> = [
-  { id: "simple", label: "SIMPLE", hint: "5 TABS · CURATED ACTIONS · CODES HIDDEN" },
-  { id: "pro", label: "PRO", hint: "EVERY DESK · DENSER CELLS · EXTRA PILLS" },
-  { id: "terminal", label: "TERMINAL", hint: "THE FULL DESKTOP TERMINAL — UNCHANGED" },
+const MINE: Tile[] = [
+  { href: "/holdings", label: "Portfolio", icon: "portfolio" },
+  { href: "/watchlist", label: "Watchlist", icon: "watch" },
+  { href: "/notifications", label: "Alerts", icon: "bell" },
+  { href: "/brief", label: "Morning brief", icon: "today" },
+  { href: "/memos", label: "Notes", icon: "news" },
+  { href: "/ai", label: "Ask AI", icon: "ai" },
+  { href: "/preferences", label: "Settings", icon: "settings" },
+  { href: "/search", label: "Search", icon: "search" },
 ];
 
 export default function More() {
-  const router = useRouter();
   const mounted = useMounted();
   const [mode, setMode] = useState<DroidMode>("simple");
-  const [lite, setLite] = useState(false);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string[]>([]);
   const [favs, setFavs] = useState<string[]>([]);
@@ -31,7 +34,6 @@ export default function More() {
   useEffect(() => {
     if (!mounted) return;
     setMode(droidStore.getMode());
-    setLite(droidStore.isLite());
     setFavs(store.getFavorites());
   }, [mounted]);
 
@@ -55,18 +57,8 @@ export default function More() {
 
   const favDesks = ALL_DESKS.filter((d) => favs.includes(d.m.id));
 
-  function applyMode(m: DroidMode) {
-    setMode(m);
-    droidStore.setMode(m);
-    if (m === "terminal") router.push("/terminal");
-  }
-
   return (
     <div>
-      <H right={<span className="dx-faint" style={{ fontSize: 10 }}>{ALL_DESKS.length} DESKS</span>}>
-        ALL DESKS
-      </H>
-
       <div className="dx-searchbar">
         <span className="dx-amber">⌕</span>
         <input
@@ -77,22 +69,23 @@ export default function More() {
         />
       </div>
 
-      <div className="dx-inline" style={{ marginTop: 8 }}>
-        <button className={`dx-pill${open.length === GROUP_ORDER.length ? " dx-on" : ""}`} onClick={() => setOpen(GROUP_ORDER.map(String))}>
-          EXPAND ALL
-        </button>
-        <button className="dx-pill" onClick={() => setOpen([])}>COLLAPSE</button>
-        <span className="dx-spacer" />
-        <Link className="dx-pill" href="/brief">☀ BRIEF</Link>
-        <Link className="dx-pill" href="/notifications">♢ ALERTS</Link>
-      </div>
+      {!query && (
+        <>
+          <H>TOOLS</H>
+          <Tiles items={TOOL_TILES} />
+          <H>OTHER MARKETS</H>
+          <Tiles items={ASSET_TILES} />
+          <H>YOURS</H>
+          <Tiles items={MINE} />
+        </>
+      )}
 
       {favDesks.length ? (
         <>
           <H right={<span className="dx-faint" style={{ fontSize: 10 }}>FROM THE TERMINAL&apos;S ★</span>}>FAVORITES</H>
           <div className="dx-inline">
             {favDesks.map((d) => (
-              <Link key={d.m.id} className="dx-pill" href={`/d/${d.m.id}`}>
+              <Link key={d.m.id} className="dx-pill" href={deskHref(d.m.id)}>
                 ★ {d.m.label}
               </Link>
             ))}
@@ -100,93 +93,43 @@ export default function More() {
         </>
       ) : null}
 
-      {groups.map(({ g, items }) => {
-        const isOpen = query ? true : open.includes(g);
-        return (
-          <div key={g} style={{ marginTop: 14 }}>
-            <H
-              right={
-                <button
-                  className="dx-btn dx-ghost"
-                  style={{ minHeight: 28, fontSize: 10 }}
-                  onClick={() =>
-                    setOpen((o) => (o.includes(g) ? o.filter((x) => x !== g) : [...o, g]))
-                  }
-                >
-                  {isOpen ? "HIDE" : `SHOW ${items.length}`}
-                </button>
-              }
-            >
-              {GROUP_ICON[g]} {g}
-            </H>
-            <div className="dx-note" style={{ marginBottom: 6 }}>{GROUP_BLURB[g]}</div>
-            {isOpen ? (
-              <div className="dx-list">
-                {items.length ? (
-                  items.map((d) => (
-                    <Link key={d.m.id} href={`/d/${d.m.id}`} className="dx-row">
-                      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                        <span className="dx-sym dx-ellipsis">{d.m.label}</span>
-                        <span className="dx-name dx-ellipsis">{d.m.description || d.m.category}</span>
-                      </span>
-                      <span className="dx-right dx-fnc" style={{ fontSize: 10 }}>
-                        {termMode ? d.code : "›"}
-                      </span>
-                    </Link>
-                  ))
-                ) : (
-                  <div className="dx-note">NO DESK MATCHES “{query}”.</div>
-                )}
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
-
-      <H>MODE</H>
-      <div className="dx-col" style={{ gap: 6 }}>
-        {MODES.map((m) => (
-          <button
-            key={m.id}
-            className={`dx-row${mode === m.id ? " dx-on" : ""}`}
-            style={mode === m.id ? { borderColor: "var(--dx-amber)", color: "var(--dx-amber)" } : undefined}
-            onClick={() => applyMode(m.id)}
-          >
-            <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-              <span className="dx-sym">{mode === m.id ? "◉ " : "○ "}{m.label}</span>
-              <span className="dx-name dx-ellipsis">{m.hint}</span>
-            </span>
-          </button>
-        ))}
+      <H>{query ? "MATCHES" : `ALL ${ALL_DESKS.length} DESKS`}</H>
+      <div className="dx-list">
+        {groups.map(({ g, items }) => {
+          const isOpen = !!query || open.includes(g);
+          return (
+            <div key={g} className="dx-list">
+              <button type="button" className="dx-row" aria-expanded={isOpen} onClick={() => setOpen((o) => (o.includes(g) ? o.filter((x) => x !== g) : [...o, g]))}>
+                <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                  <span style={{ fontWeight: 700, letterSpacing: "0.06em" }}>{g}</span>
+                  <span className="dx-name dx-ellipsis">{GROUP_BLURB[g]}</span>
+                </span>
+                <span className="dx-right dx-amber">{items.length} {isOpen ? "▴" : "▾"}</span>
+              </button>
+              {isOpen &&
+                items.map((d) => (
+                  <Link key={d.m.id} href={deskHref(d.m.id)} className="dx-row" style={{ marginLeft: 10, width: "calc(100% - 10px)" }}>
+                    <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                      <span className="dx-sym dx-ellipsis">{d.m.label}</span>
+                      <span className="dx-name dx-ellipsis">{d.m.description || d.m.category}</span>
+                    </span>
+                    <span className="dx-right dx-faint">{termMode ? d.code : "›"}</span>
+                  </Link>
+                ))}
+            </div>
+          );
+        })}
+        {query && !groups.length ? <Note>NO DESK MATCHES “{query}”.</Note> : null}
       </div>
 
-      <H>LITE</H>
-      <button
-        className="dx-row"
-        style={lite ? { borderColor: "var(--dx-amber)", color: "var(--dx-amber)" } : undefined}
-        onClick={() => {
-          const v = !lite;
-          setLite(v);
-          droidStore.setLite(v);
-        }}
-      >
-        <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-          <span className="dx-sym">{lite ? "◉ LITE ON" : "○ LITE OFF"}</span>
-          <span className="dx-name dx-ellipsis">
-            60-SECOND POLLS · NO ANIMATION · ≤300 BARS — FOR SLOW NETWORKS AND OLD PHONES.
-          </span>
+      <H>SETTINGS</H>
+      <Link className="dx-row" href="/preferences">
+        <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <span className="dx-sym">APP SETTINGS</span>
+          <span className="dx-name">THEME · AI KEY · DATA SAVER · MODE</span>
         </span>
-      </button>
-
-      <H>SHORTCUTS</H>
-      <div className="dx-inline">
-        <Link className="dx-pill" href="/terminal">▦ TERMINAL</Link>
-        <Link className="dx-pill" href="/settings">⚙ SETTINGS</Link>
-        <Link className="dx-pill" href="/alerts">⏰ ALERT DESK</Link>
-        <Link className="dx-pill" href="/portfolio">▤ PORTFOLIO</Link>
-        <Link className="dx-pill" href="/notes">✎ NOTES</Link>
-        <Link className="dx-pill" href="/compare">⇄ COMPARE</Link>
-      </div>
+        <span className="dx-right dx-faint">›</span>
+      </Link>
 
       <H>ABOUT</H>
       <Note>

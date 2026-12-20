@@ -50,7 +50,7 @@ const REGIONS: Array<{ code: string; sectorShard?: boolean }> = [
   { code: "tr" }, { code: "eg" }, { code: "sa" },
 ];
 
-const SECTORS = [
+export const SECTORS = [
   "Technology", "Healthcare", "Financial Services", "Consumer Cyclical",
   "Industrials", "Communication Services", "Consumer Defensive", "Energy",
   "Basic Materials", "Real Estate", "Utilities",
@@ -73,7 +73,7 @@ function shardBody(region: string, sector?: string): Record<string, unknown> {
   };
 }
 
-async function screenerPage(crumb: string, body: Record<string, unknown>): Promise<any> {
+export async function screenerPage(crumb: string, body: Record<string, unknown>): Promise<any> {
   const res = await yahooFetch(
     `/v1/finance/screener?crumb=${encodeURIComponent(crumb)}`,
     {

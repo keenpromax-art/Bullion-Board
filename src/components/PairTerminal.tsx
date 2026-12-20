@@ -22,7 +22,7 @@ import { store } from "@/lib/store";
 import { useDeskFetch } from "@/lib/useDeskFetch";
 import { LegInput } from "@/components/QuantDesks";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
-import { downloadCSV } from "@/components/ModuleDesks";
+import { ExportButton } from "@/components/ExportKit";
 import type { PairDetail, PairRow, SignalRow } from "@/lib/pairsResearch";
 import type { PerfStats } from "@/lib/pairs";
 
@@ -515,18 +515,10 @@ function RadarPanel() {
               THE GATE IS THE HALF-LIFE.
             </Foot>
             <div className="toolbar" style={{ marginTop: 8 }}>
-              <button
-                className="ghost"
-                onClick={() =>
-                  downloadCSV(
-                    `pairs_signals_${data.sector}_${data.formationDate}`,
-                    ["PAIR", "STATUS", "Z", "STAGE", "MOMENTUM", "ACTION", "PRICE_A", "TRIG_A", "MOVE_A_PCT", "PRICE_B", "TRIG_B", "MOVE_B_PCT", "BETA", "HALFLIFE", "HURST", "OOS_SHARPE", "CONVICTION", "FLAGS"],
-                    data.signals.map((s) => [s.pair, s.status, s.z.toFixed(3), s.stage, s.momentum, s.action, s.priceA, s.trigA, s.moveAPct.toFixed(2), s.priceB, s.trigB, s.moveBPct.toFixed(2), s.beta, isNum(s.halfLife) ? s.halfLife.toFixed(1) : "INF", s.hurst, s.oosSharpe, s.conviction, [...s.hard, ...s.soft].join(" ")])
-                  )
-                }
-              >
-                EXPORT SIGNALS CSV
-              </button>
+              <ExportButton desk="48" name={`Pair signals ${data.sector} ${data.formationDate}`} build={() => ({
+                head: ["PAIR", "STATUS", "Z", "STAGE", "MOMENTUM", "ACTION", "PRICE_A", "TRIG_A", "MOVE_A_PCT", "PRICE_B", "TRIG_B", "MOVE_B_PCT", "BETA", "HALFLIFE", "HURST", "OOS_SHARPE", "CONVICTION", "FLAGS"],
+                rows: data.signals.map((s) => [s.pair, s.status, s.z.toFixed(3), s.stage, s.momentum, s.action, s.priceA, s.trigA, s.moveAPct.toFixed(2), s.priceB, s.trigB, s.moveBPct.toFixed(2), s.beta, isNum(s.halfLife) ? s.halfLife.toFixed(1) : "INF", s.hurst, s.oosSharpe, s.conviction, [...s.hard, ...s.soft].join(" ")]),
+              })} />
             </div>
           </div>
 
@@ -1389,18 +1381,10 @@ function DeepDivePanel({ a, b, onClose }: { a: string; b: string; onClose: () =>
             </div>
           </div>
           <div style={{ marginTop: 10 }}>
-            <button
-              className="ghost"
-              onClick={() =>
-                downloadCSV(
-                  `trades_${a.replace(/\W/g, "")}_${b.replace(/\W/g, "")}`,
-                  ["ENTRY", "EXIT", "SIDE", "BARS", "PNL_PCT"],
-                  d.trades.map((t) => [t.entry, t.exit, t.side, t.bars, (t.pnl * 100).toFixed(3)])
-                )
-              }
-            >
-              EXPORT TRADES CSV
-            </button>
+            <ExportButton desk="48" name={`Pair trades ${a} ${b}`} build={() => ({
+              head: ["ENTRY", "EXIT", "SIDE", "BARS", "PNL_PCT"],
+              rows: d.trades.map((t) => [t.entry, t.exit, t.side, t.bars, (t.pnl * 100).toFixed(3)]),
+            })} />
           </div>
         </>
       )}

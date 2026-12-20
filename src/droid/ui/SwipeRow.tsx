@@ -61,7 +61,8 @@ export default function SwipeRow({
     if (!s.lock) {
       if (Math.abs(rawX) > 12 || Math.abs(rawY) > 12) {
         s.lock = Math.abs(rawX) > Math.abs(rawY) ? "h" : "v";
-        if (s.lock === "h" && s.lp) clearTimeout(s.lp);
+        s.moved = true;
+        if (s.lp) clearTimeout(s.lp);
         if (s.lock === "h") {
           try {
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -72,8 +73,6 @@ export default function SwipeRow({
       } else return;
     }
     if (s.lock !== "h") return;
-    s.moved = true;
-    if (s.lp) clearTimeout(s.lp);
     const base = open ? -REVEAL : 0;
     let next = base + rawX;
     if (next > 0) next = next * 0.2;
@@ -86,18 +85,23 @@ export default function SwipeRow({
     }
   };
 
-  const up = () => {
+  // The browser cancels the pointer when it takes the gesture for scrolling, so
+  // a cancel settles the row but never counts as a tap.
+  const up = (e: React.PointerEvent) => {
     const s = st.current;
     if (s.lp) clearTimeout(s.lp);
     const el = inner();
-    if (el && s.lock) {
+    if (el && s.lock === "h") {
       el.style.transition = "";
       const finalOpen = s.dx < -34;
       el.style.transform = `translateX(${finalOpen ? -REVEAL : 0}px)`;
       setOpen(finalOpen);
       if (finalOpen) slotRef.current?.scrollTo({ left: 0 });
     }
-    if (!s.moved && !s.fired && !open && onTap) onTap();
+    if (e.type !== "pointercancel" && !s.moved && !s.fired) {
+      if (open) close();
+      else onTap?.();
+    }
     st.current = { ...s, dx: 0, lock: null, moved: false, fired: false };
   };
 
@@ -129,6 +133,12 @@ export default function SwipeRow({
       </div>
       <div
         className="dx-swipe-inner dx-row"
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && e.target === e.currentTarget) onTap?.();
+        }}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
