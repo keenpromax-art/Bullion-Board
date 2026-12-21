@@ -1,86 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
 import { yahooFetch } from "@/lib/yahoo";
 import {
-  CAPTURE_SLOTS, DECISION_MIN, MODEL_PROVENANCE, OPENING_UNIVERSE,
-  PRE_OPEN_LEGS, REGIME_MEASURED, STALE_SHARE_WARN, TARGET_SESSION_LABEL, VIX_THRESHOLD,
+  CAPTURE_SLOTS, DECISION_MIN, GAP_INTERCEPT, INPUT_CLIP, MODEL_PROVENANCE, NIFTY_CLOSE_HHMM, OPENING_UNIVERSE,
+  PRE_OPEN_LEGS, STALE_SHARE_WARN, TARGET_SESSION_LABEL, VIX_THRESHOLD,
   buildConfirm, buildLegVote, buildScore, gapBand, gapState, istDateFromUnix, istHHMMFromUnix,
-  istMinutes, istNow, istStamp, nearestSlot, openingTarget, breadthKeyForTarget,
-  pctChange, predictedSessionDate, readMode, round2, sessionDateLabel, sessionPhase,
-  targetLegOverlap, targetSession,
+  istMinutes, istNow, istStamp, istUnix, nearestSlot, openingTarget, breadthKeyForTarget,
+  pctChange, predictedSessionDate, round2, sessionDateLabel, sessionPhase, shouldBeLive,
+  sinceCloseMove, targetLegOverlap, targetSession,
   vixCondition, vixRegime,
 } from "@/lib/opening";
-import type { GapState, LegSpec, LegVote, OpeningTarget, SessionPhase } from "@/lib/opening";
+import type { GapState, HourPrint, LegSpec, LegVote, OpeningTarget, SessionPhase } from "@/lib/opening";
 
 // Live pre-market snapshot for module 109 / FNC PRE.
 //
-// Every leg is fetched INDEPENDENTLY and in parallel. A leg that fails returns
-// null, drops out of the weighted average and lowers COVERAGE — it is never
-// silently replaced by a zero vote, because "no tape" and "flat tape" are very
-// different pieces of information and conflating them manufactures conviction.
+// Every leg is fetched INDEPENDENTLY and in parallel. A leg that fails drops
+// out of the forecast, lowers COVERAGE and WIDENS the forecast's σ by its
+// typical pull — it is never silently replaced by a 0% move, because "no
+// tape" and "flat tape" are very different pieces of information and
+// conflating them manufactures conviction.
 //
-// HOW A LEG IS READ is decided by its market's own trading hours, not by one
-// rule applied to everything:
-//   24h instruments (ES/NQ/YM/OIL/AU/DXY/INR)  -> live price vs settlement
-//   Asian indices inside their session (N225, HSI, STI) -> live mid-session print
-//   US cash, already shut (SPX/NDX/DJI/VIX/UST) -> the last COMPLETED US session
-// Getting this wrong is what made the previous scorecard describe a model
-// nobody runs: it rebuilt every leg from the prior daily close, which is ~23h
-// stale for the overnight futures and ~22h stale for Asia, while the live desk
-// was reading all of them fresh.
+// HOW A LEG IS READ: its % move from the last 1h bar settled at Nifty's 15:30
+// IST close to its live tick (or, once the 09:00 call has been struck, to the
+// last bar settled by 09:00). One clock for every leg, because the gap is the
+// open against Nifty's close: anything a market did before 15:30 IST Nifty had
+// already seen. A market that has not traded since then (Asia before 04:30 IST)
+// reads a genuine 0.
 //
 // WHICH MARKET. `?market=` picks the index whose opening gap is being called and
-// whose own tape, session clock and breadth are shown. The fifteen legs and
-// their 09:00 IST reading rules are the SAME for every choice — they are an
+// whose own tape, session clock and breadth are shown. The ten legs and their
+// reading rules are the SAME for every choice — they are an
 // overnight information set, not an index — so switching markets changes the
-// target, not the engine. What does change is whether the fitted band applies,
+// target, not the engine. What does change is whether the fitted forecast applies,
 // which the wire states per market instead of assuming it: see OPENING_TARGETS
 // for why a global market is served as a tape check rather than a call.
 
-// ---- how each leg's % change is derived ----
-type RefMode =
-  /** meta.regularMarketPrice vs meta.previousClose (24h instruments) */
-  | "META"
-  /** last COMPLETED daily session — drops a bar stamped on/after today */
-  | "COMPLETE_SESSION"
-  /** last two daily closes as-is (24h FX: the newest bar IS the level) */
-  | "LAST_BAR";
-
-interface LegFetchPlan {
-  symbol: string;
-  interval: "60m" | "1d";
-  range: string;
-  mode: RefMode;
-}
-
+// ---- how each leg is read ----
+// Every leg is one 60m chart over ten days: enough to find the bar that closed
+// at Nifty's 15:30 IST reference after a long weekend or a market holiday, and
+// the leg's own live tick rides along in `meta`. One shape for every leg, read
+// by the same `sinceCloseMove` the rebuild uses.
+const LEG_RANGE = "10d";
 const STALE_MIN = 90;
 const NSE_BUDGET_MS = 9000;
-
-const PLANS: Record<string, LegFetchPlan> = {
-  // 24h futures: they keep repricing through the IST morning, which is the
-  // entire reason they outrank the stale cash closes.
-  ES: { symbol: "ES=F", interval: "60m", range: "5d", mode: "META" },
-  NQ: { symbol: "NQ=F", interval: "60m", range: "5d", mode: "META" },
-  YM: { symbol: "YM=F", interval: "60m", range: "5d", mode: "META" },
-  // Asia. All three are mid-session at 08:45-09:14 IST — this is the leg set
-  // that measured strongest, and the one the old backtest could not see.
-  N225: { symbol: "^N225", interval: "60m", range: "5d", mode: "META" },
-  HSI: { symbol: "^HSI", interval: "60m", range: "5d", mode: "META" },
-  STI: { symbol: "^STI", interval: "60m", range: "5d", mode: "META" },
-  // US cash shut at the bell: only the last completed session is admissible.
-  SPX: { symbol: "^GSPC", interval: "1d", range: "10d", mode: "COMPLETE_SESSION" },
-  NDX: { symbol: "^IXIC", interval: "1d", range: "10d", mode: "COMPLETE_SESSION" },
-  DJI: { symbol: "^DJI", interval: "1d", range: "10d", mode: "COMPLETE_SESSION" },
-  // FX reports meta.previousClose === the live price on this feed, which would
-  // pin the change at a permanent 0.00%. Daily closes are the only trustworthy
-  // reference.
-  USDINR: { symbol: "INR=X", interval: "1d", range: "10d", mode: "LAST_BAR" },
-  CRUDE: { symbol: "CL=F", interval: "60m", range: "5d", mode: "META" },
-  GOLD: { symbol: "GC=F", interval: "60m", range: "5d", mode: "META" },
-  DXY: { symbol: "DX-Y.NYB", interval: "60m", range: "5d", mode: "META" },
-  UST10Y: { symbol: "^TNX", interval: "1d", range: "10d", mode: "COMPLETE_SESSION" },
-  USVIX: { symbol: "^VIX", interval: "1d", range: "10d", mode: "COMPLETE_SESSION" },
-  INDIAVIX: { symbol: "^INDIAVIX", interval: "1d", range: "10d", mode: "LAST_BAR" },
-};
+const NIFTY_SYMBOL = "^NSEI";
+const DECISION_HHMM = `${String(Math.floor(DECISION_MIN / 60)).padStart(2, "0")}:${String(DECISION_MIN % 60).padStart(2, "0")}`;
 
 // ---- raw chart plumbing ----
 interface RawChart {
@@ -124,6 +87,16 @@ async function fetchChart(symbol: string, range: string, interval: "60m" | "1d")
   }
 }
 
+/** The settled closes of a 60m chart, oldest first. */
+function hourPrints(raw: RawChart): HourPrint[] {
+  const out: HourPrint[] = [];
+  for (let i = 0; i < raw.ts.length; i++) {
+    const c = num(raw.c[i]);
+    if (c !== null) out.push({ ts: raw.ts[i]!, close: c });
+  }
+  return out;
+}
+
 interface Reading {
   last: number | null;
   chg: number | null;
@@ -131,99 +104,62 @@ interface Reading {
   tickAgeMin: number | null;
   /** true when the leg should be printing right now but the tape is old. */
   stale: boolean;
-  /** the leg's market was shut at the decision minute; prior close used. */
+  /** the leg's market is shut at the decision minute: its move is a real 0. */
   priorOnly: boolean;
-  /** |move| past the leg's plausibility band. */
-  tail: boolean;
   /** set when the leg or its reference could not be trusted */
   issue: string | null;
 }
 
 const NO_READING: Reading = {
   last: null, chg: null, barDate: null, tickAgeMin: null,
-  stale: false, priorOnly: false, tail: false, issue: "NO TAPE",
+  stale: false, priorOnly: false, issue: "NO TAPE",
 };
 
 /**
- * Only a tick-level reading can go STALE. A leg read from a daily close is
- * hours old by construction — flagging it would mark a perfectly healthy FX
- * tape dead and quarter its weight every single morning.
+ * The leg's move since the Nifty close. `frozen` is the in-session case: the
+ * call was struck at 09:00 and is shown as it was struck, from the last bar
+ * settled by then — exactly what the rebuild reads — so the realised gap is
+ * graded against the call that was made, not one re-struck at 11:00.
  */
-const staleEligible = (plan: LegFetchPlan) => plan.mode === "META";
-
-/** META: live price vs meta.previousClose, guarded against a broken reference. */
-function metaReading(raw: RawChart, nowSec: number, plausible: number): Reading {
-  const last = num(raw.meta.regularMarketPrice) ?? lastNonNull(raw.c);
-  if (last === null) return { ...NO_READING, issue: "NO PRICE" };
+async function readLeg(
+  spec: LegSpec, refAt: number, decisionAt: number, frozen: boolean, decisionMin: number
+): Promise<Reading> {
+  const raw = await fetchChart(spec.symbol, LEG_RANGE, "60m");
+  if (!raw) return { ...NO_READING, issue: `${spec.symbol} FEED DOWN` };
+  const bars = hourPrints(raw);
+  const px = num(raw.meta.regularMarketPrice);
   const tick = num(raw.meta.regularMarketTime);
-  const ts = tick ?? (raw.ts.length ? raw.ts[raw.ts.length - 1] : null);
+  const live = !frozen && px !== null && tick !== null ? { price: px, at: tick } : null;
+  const m = sinceCloseMove(bars, refAt, decisionAt, live);
+  const priorOnly = !shouldBeLive(spec, decisionMin);
   const base: Reading = {
-    last, chg: null,
-    barDate: ts !== null ? istDateFromUnix(ts) : null,
-    tickAgeMin: ts !== null ? Math.max(0, Math.round((nowSec - ts) / 60)) : null,
-    stale: false, priorOnly: false, tail: false, issue: null,
+    last: m.last, chg: null,
+    barDate: m.at !== null ? istDateFromUnix(m.at) : null,
+    tickAgeMin: m.at !== null ? Math.max(0, Math.round((decisionAt - m.at) / 60)) : null,
+    stale: false, priorOnly, issue: null,
   };
-  const ref = num(raw.meta.previousClose);
-  if (ref === null || ref <= 0) return { ...base, issue: "NO PRIOR CLOSE" };
-  const chg = pctChange(last, ref);
-  if (chg === null) return { ...base, issue: "BAD REFERENCE CLOSE" };
-  if (Math.abs(chg) > plausible) return { ...base, tail: true, issue: `MOVE ${chg.toFixed(1)}% PAST PLAUSIBILITY BAND` };
-  return { ...base, chg };
+  if (m.ref === null) return { ...base, issue: "NO PRINT AT THE NIFTY CLOSE" };
+  if (m.chg === null) return { ...base, issue: "NO PRINT SINCE THE NIFTY CLOSE" };
+  if (Math.abs(m.chg) > spec.plausiblePct) return { ...base, issue: `MOVE ${m.chg.toFixed(1)}% PAST PLAUSIBILITY BAND` };
+  // A leg that should be printing at the decision minute but whose last print
+  // is old keeps a quarter of its pull. Only the live read can go stale: a
+  // frozen 09:00 read is a settled 1h bar by construction.
+  const stale = !frozen && !priorOnly && (base.tickAgeMin ?? 0) > STALE_MIN;
+  return { ...base, chg: m.chg, stale };
 }
 
-/**
- * Daily-closes based reference.
- *   COMPLETE_SESSION — keep the last session stamped STRICTLY BEFORE today.
- *     That is the last US session to have closed, and it is the only reading a
- *     pre-open decision may use. The previous build used an age < 20h test,
- *     which silently discarded the freshest US close of every single morning.
- *   LAST_BAR — 24h instrument, the newest bar is the live level.
- */
-function dailyReading(
-  raw: RawChart,
-  mode: "COMPLETE_SESSION" | "LAST_BAR",
-  nowSec: number,
-  todayIST: string,
-  plausible: number
-): Reading {
-  const pts: Array<{ date: string; close: number; ts: number }> = [];
+/** India VIX level + session change from daily closes; the newest bar IS the level. */
+function dailyReading(raw: RawChart, plausible: number): { last: number | null; chg: number | null; date: string | null } {
+  const pts: Array<{ date: string; close: number }> = [];
   for (let i = 0; i < raw.ts.length; i++) {
     const c = num(raw.c[i]);
-    if (c === null) continue;
-    pts.push({ date: istDateFromUnix(raw.ts[i]), close: c, ts: raw.ts[i] });
+    if (c !== null) pts.push({ date: istDateFromUnix(raw.ts[i]!), close: c });
   }
-  if (!pts.length) return { ...NO_READING, issue: "NO DAILY CLOSES" };
-  let series = pts;
-  if (mode === "COMPLETE_SESSION") {
-    while (series.length > 2 && series[series.length - 1].date >= todayIST) series = series.slice(0, -1);
-  }
-  if (series.length < 2) return { ...NO_READING, issue: "NO COMPLETED SESSIONS" };
-  const last = series[series.length - 1];
-  const prev = series[series.length - 2];
-  const chg = pctChange(last.close, prev.close);
-  const base: Reading = {
-    last: last.close, chg: null, barDate: last.date,
-    tickAgeMin: Math.max(0, Math.round((nowSec - last.ts) / 60)),
-    stale: false, priorOnly: mode === "COMPLETE_SESSION", tail: false, issue: null,
-  };
-  if (chg === null) return { ...base, issue: "BAD REFERENCE CLOSE" };
-  if (Math.abs(chg) > plausible) return { ...base, tail: true, issue: `MOVE ${chg.toFixed(1)}% PAST PLAUSIBILITY BAND` };
-  return { ...base, chg };
-}
-
-async function readLeg(spec: LegSpec, nowSec: number, nowMin: number, todayIST: string): Promise<Reading> {
-  const plan = PLANS[spec.key];
-  if (!plan) return { ...NO_READING, issue: "NO FETCH PLAN" };
-  const raw = await fetchChart(plan.symbol, plan.range, plan.interval);
-  if (!raw) return { ...NO_READING, issue: `${plan.symbol} FEED DOWN` };
-  const r = plan.mode === "META"
-    ? metaReading(raw, nowSec, spec.plausiblePct)
-    : dailyReading(raw, plan.mode, nowSec, todayIST, spec.plausiblePct);
-  // A leg that should be printing right now but whose last print is old is
-  // marked stale, which quarters its weight rather than counting it in full.
-  if (staleEligible(plan) && readMode(spec, nowMin) === "LIVE" && !r.stale && !r.priorOnly)
-    return { ...r, stale: (r.tickAgeMin ?? 0) > STALE_MIN };
-  return r;
+  if (!pts.length) return { last: null, chg: null, date: null };
+  const last = pts[pts.length - 1]!;
+  const prev = pts.length > 1 ? pts[pts.length - 2]! : null;
+  const chg = prev ? pctChange(last.close, prev.close) : null;
+  return { last: last.close, chg: chg !== null && Math.abs(chg) <= plausible ? chg : null, date: last.date };
 }
 
 // ---- NSE official breadth (nseindia advance-decline scrape) ----
@@ -304,7 +240,7 @@ async function nseBreadth(): Promise<BreadthFeed> {
 }
 
 /** Yahoo fallback so the desk never renders an empty breadth panel. */
-async function fallbackBreadth(nowSec: number, todayIST: string): Promise<BreadthFeed> {
+async function fallbackBreadth(): Promise<BreadthFeed> {
   const out: Array<BreadthRow | null> = new Array(OPENING_UNIVERSE.length).fill(null);
   let i = 0;
   async function worker() {
@@ -314,7 +250,7 @@ async function fallbackBreadth(nowSec: number, todayIST: string): Promise<Breadt
       if (!raw) continue;
       // Indian equities: the newest daily bar IS the latest session, forming or
       // settled — never drop it for staleness.
-      const r = dailyReading(raw, "LAST_BAR", nowSec, todayIST, 25);
+      const r = dailyReading(raw, 25);
       if (r.chg === null || r.last === null) continue;
       out[k] = {
         symbol: OPENING_UNIVERSE[k].replace(".NS", ""), last: r.last,
@@ -336,7 +272,7 @@ async function fallbackBreadth(nowSec: number, todayIST: string): Promise<Breadt
 }
 
 /** NSE first (official), Yahoo universe second. Both fail open to null. */
-async function breadthLeg(nowSec: number, todayIST: string): Promise<BreadthFeed | null> {
+async function breadthLeg(): Promise<BreadthFeed | null> {
   try {
     const nse = await withTimeout(nseBreadth(), NSE_BUDGET_MS, null);
     if (nse) return nse;
@@ -344,7 +280,7 @@ async function breadthLeg(nowSec: number, todayIST: string): Promise<BreadthFeed
     /* fall through to the Yahoo proxy */
   }
   try {
-    return await withTimeout(fallbackBreadth(nowSec, todayIST), 10000, null);
+    return await withTimeout(fallbackBreadth(), 10000, null);
   } catch {
     return null;
   }
@@ -406,16 +342,38 @@ export async function GET(req: NextRequest) {
   // NSE breadth scrape either.
   const wantBreadth = !lite && t.mode === "GAP_CALL";
 
+  // WHICH CALL, FROM WHICH CLOSE. The target session is the one this call is
+  // about; the reference is Nifty's 15:30 IST close on the session before it.
+  // Once today's 09:00 has passed and today is the target, the call is shown
+  // as it was struck at 09:00 rather than re-struck on a tape that already
+  // contains the open.
+  const targetDate = predictedSessionDate(phase, now);
+  const frozen = targetDate === todayIST && nowMin >= DECISION_MIN;
+  const decisionAt = frozen ? istUnix(todayIST, DECISION_HHMM) : nowSec;
+  const decisionMin = frozen ? DECISION_MIN : nowMin;
+
   try {
-    // All of this runs concurrently: every leg tape + the target index + VIX +
-    // the breadth scrape. The scrape used to run AFTER the Yahoo legs, putting
-    // its full 25s worst case on the critical path for a panel that only needs
-    // A/D.
-    const [legReads, idxRaw, vixRaw, breadth] = await Promise.all([
-      Promise.all(PRE_OPEN_LEGS.map((s) => readLeg(s, nowSec, nowMin, todayIST))),
-      fetchChart(t.symbol, "5d", "60m"),
-      fetchChart(PLANS.INDIAVIX.symbol, PLANS.INDIAVIX.range, "1d"),
-      wantBreadth ? breadthLeg(nowSec, todayIST) : Promise.resolve(null),
+    // Every leg tape, the target index, the Nifty session clock, VIX and the
+    // breadth scrape run concurrently. The Nifty clock is needed before a leg
+    // can be read, so it is fetched once and the legs wait on that one promise.
+    const niftyP = fetchChart(NIFTY_SYMBOL, LEG_RANGE, "60m");
+    const refP = niftyP.then((raw) => {
+      const dates = raw ? Array.from(new Set(hourPrints(raw).map((b) => istDateFromUnix(b.ts)))).sort() : [];
+      const prior = dates.filter((d) => d < targetDate);
+      return prior.length ? prior[prior.length - 1]! : null;
+    });
+    const [refDate, legReads, idxRaw, vixRaw, breadth] = await Promise.all([
+      refP,
+      refP.then((rd) =>
+        Promise.all(PRE_OPEN_LEGS.map((s) =>
+          rd === null
+            ? Promise.resolve<Reading>({ ...NO_READING, issue: "NO NIFTY CLOSE TO MEASURE FROM" })
+            : readLeg(s, istUnix(rd, NIFTY_CLOSE_HHMM), decisionAt, frozen, decisionMin)
+        ))
+      ),
+      t.symbol === NIFTY_SYMBOL ? niftyP : fetchChart(t.symbol, LEG_RANGE, "60m"),
+      fetchChart("^INDIAVIX", "10d", "1d"),
+      wantBreadth ? breadthLeg() : Promise.resolve(null),
     ]);
 
     const legs: LegVote[] = PRE_OPEN_LEGS.map((spec, i) =>
@@ -431,11 +389,13 @@ export async function GET(req: NextRequest) {
     // leg-level integrity notes -> visible caveats, never silent drops
     const caveats: string[] = [];
     if (unknownMarket) caveats.push(`UNKNOWN MARKET "${asked}" — ${t.label} SERVED INSTEAD`);
+    if (refDate === null) caveats.push("NIFTY SESSION CLOCK OFF — NO 15:30 IST CLOSE TO MEASURE THE LEGS FROM, SO NO CALL");
+    if (frozen) caveats.push(`CALL AS STRUCK AT 09:00 IST — THE LEGS ARE READ FROM THE LAST 1H BAR SETTLED BY THEN, THE SAME WAY THE SCORECARD REBUILDS IT. THE NEXT SESSION'S CALL STARTS AT THE 15:30 IST CLOSE.`);
     // Which index the model was fitted on, stated once for every other choice.
     if (!t.calibrated) {
       caveats.push(t.mode === "TAPE_CHECK"
-        ? `NO CALL PUBLISHED FOR ${t.label} — TAPE CHECK ONLY. THE GAP BAND, THE GATE AND THE LEG WINDOWS BELOW ARE THE 09:00 IST INDIAN DESK'S, NOT ${t.label}'S.`
-        : `GAP BAND + PUBLISH GATE ARE THE NIFTY 50 FIT APPLIED TO ${t.label} — DIRECTION CARRIES, MAGNITUDE IS NOT MEASURED ON THIS INDEX.`);
+        ? `NO CALL PUBLISHED FOR ${t.label} — TAPE CHECK ONLY. THE FORECAST, THE GATE AND THE LEG WINDOWS BELOW ARE THE 09:00 IST INDIAN DESK'S, NOT ${t.label}'S.`
+        : `FORECAST + PUBLISH GATE ARE THE NIFTY 50 FIT APPLIED TO ${t.label} — DIRECTION CARRIES, MAGNITUDE IS NOT MEASURED ON THIS INDEX.`);
     }
     const overlap = targetLegOverlap(t);
     if (overlap) caveats.push(`${t.label} IS ALSO THE \`${overlap}\` LEG IN THIS ENGINE — THE OVERNIGHT READ IS NOT INDEPENDENT OF IT`);
@@ -446,22 +406,21 @@ export async function GET(req: NextRequest) {
     }
     PRE_OPEN_LEGS.forEach((spec, i) => {
       const r = legReads[i];
-      if (r.issue) caveats.push(`${spec.short} NO VOTE — ${r.issue}`);
-      else if (r.stale) caveats.push(`${spec.short} TAPE STALE ${r.tickAgeMin ?? "?"}M — WEIGHT QUARTERED`);
-      else if (r.chg !== null && Math.abs(r.chg) <= spec.deadband)
-        caveats.push(`${spec.short} INSIDE DEADBAND ±${spec.deadband.toFixed(2)}% — VOTES 0`);
+      if (refDate !== null && r.issue) caveats.push(`${spec.short} NO READING — ${r.issue}; ITS PULL IS ADDED TO THE FORECAST'S UNCERTAINTY, NOT GUESSED`);
+      else if (r.stale) caveats.push(`${spec.short} TAPE STALE ${r.tickAgeMin ?? "?"}M — PULL QUARTERED`);
+      else if (r.chg !== null && Math.abs(r.chg) >= INPUT_CLIP) caveats.push(`${spec.short} MOVED ${r.chg.toFixed(1)}% — CAPPED AT ±${INPUT_CLIP}% BEFORE IT IS WEIGHTED`);
     });
-    const shut = PRE_OPEN_LEGS.filter((s, i) => legReads[i].priorOnly);
-    if (shut.length) caveats.push(`${shut.map((s) => s.short).join(", ")} READ AT THE LAST COMPLETED CLOSE — ${shut.length === 1 ? "ITS MARKET IS" : "THEIR MARKETS ARE"} SHUT AT THE BELL`);
+    const shut = PRE_OPEN_LEGS.filter((s, i) => legReads[i].priorOnly && legReads[i].chg !== null);
+    if (shut.length) caveats.push(`${shut.map((s) => s.short).join(", ")} ${shut.length === 1 ? "HAS" : "HAVE"} NOT TRADED SINCE THE NIFTY CLOSE — A 0% MOVE THERE IS A MEASUREMENT, NOT A GAP`);
 
     // ---- India VIX: level + session change, both from daily closes ----
     let vixLast: number | null = null, vixChg: number | null = null, vixDate: string | null = null;
     if (vixRaw) {
-      const r = dailyReading(vixRaw, "LAST_BAR", nowSec, todayIST, 60);
-      vixLast = r.last; vixChg = r.chg; vixDate = r.barDate;
+      const r = dailyReading(vixRaw, 60);
+      vixLast = r.last; vixChg = r.chg; vixDate = r.date;
       if (r.chg === null) caveats.push(`INDIA VIX LEVEL ${vixLast?.toFixed(2) ?? "—"} — NO PRIOR CLOSE, REGIME FROM LEVEL ONLY`);
     } else {
-      caveats.push("INDIA VIX TAPE OFF — EDGE GATE DEFAULTS TO NORMAL REGIME");
+      caveats.push("INDIA VIX TAPE OFF — THE PROBABILITY USES THE WIDER (VIX ≥ 13) RESIDUAL BAND");
     }
     const regime = vixRegime(vixLast);
 
@@ -510,7 +469,7 @@ export async function GET(req: NextRequest) {
     else if (predict.verdict === "FLAT")
       caveats.push(`${scope}FORECAST GAP ${egapPct === null ? "—" : `${egapPct >= 0 ? "+" : ""}${egapPct.toFixed(2)}%`} DOES NOT CLEAR THE ±${predict.gate.toFixed(2)}% PUBLISH GATE — STAND ASIDE`);
     if (predict.staleShare >= STALE_SHARE_WARN)
-      caveats.push(`${(predict.staleShare * 100).toFixed(0)}% OF REPORTING WEIGHT IS STALE — CONFIDENCE SCALED DOWN`);
+      caveats.push(`${(predict.staleShare * 100).toFixed(0)}% OF REPORTING WEIGHT IS STALE — THE FORECAST'S σ IS WIDENED TO ${predict.sigmaPct.toFixed(2)}%`);
     if (egapPct !== null && Math.abs(egapPct) < 0.15)
       caveats.push(`${scope}FORECAST GAP ${egapPct >= 0 ? "+" : ""}${egapPct.toFixed(2)}% IS INSIDE THE ±0.15% NO-EDGE BAND`);
 
@@ -566,7 +525,7 @@ export async function GET(req: NextRequest) {
       sessionDate: predictedSessionDate(phase, now),
       sessionDateLabel: sessionDateLabel(predictedSessionDate(phase, now)),
       currentSlot: nearestSlot(), slots: CAPTURE_SLOTS,
-      decisionMinuteIST: `${String(Math.floor(DECISION_MIN / 60)).padStart(2, "0")}:${String(DECISION_MIN % 60).padStart(2, "0")}`,
+      decisionMinuteIST: DECISION_HHMM,
       market: {
         key: t.key, label: t.label, symbol: t.symbol, venue: t.venue, group: t.group,
         mode: t.mode, calibrated: t.calibrated, alsoLeg: t.alsoLeg,
@@ -597,15 +556,20 @@ export async function GET(req: NextRequest) {
         probDirectional: t.mode === "GAP_CALL" ? predict.probDirectional : null,
         band: predict.band,
         bandLabel: gapBand(regime).label,
-        slopePctPerEdge: gapBand(regime).slope,
-        interceptPct: gapBand(regime).intercept,
+        interceptPct: GAP_INTERCEPT,
         residualSdPct: gapBand(regime).residSd,
+        sigmaPct: predict.sigmaPct,
         gate: predict.gate,
         calibrated: t.calibrated,
-        note: "GAP = BAND INTERCEPT + BAND SLOPE x EDGE, AND THE PUBLISH GATE IS IN THESE SAME UNITS. THE SLOPE IS THE WALK-FORWARD FOLD MEDIAN FOR THAT REGIME, NOT THE IN-SAMPLE FIT.",
+        note: "GAP = INTERCEPT + Σ BETA × LEG MOVE SINCE THE NIFTY CLOSE (EACH CAPPED AT ±3%). P(UP) = Φ(GAP ÷ σ), σ = THE REGIME'S OUT-OF-SAMPLE RESIDUAL WIDENED FOR ANY MISSING OR STALE LEG. SCORE = 2·P(UP) − 1.",
+      },
+      reference: {
+        niftyCloseDate: refDate,
+        niftyCloseIST: NIFTY_CLOSE_HHMM,
+        frozen,
+        decisionIST: frozen ? DECISION_HHMM : istHHMMFromUnix(nowSec),
       },
       model: MODEL_PROVENANCE,
-      regimeMeasured: REGIME_MEASURED,
       confirm,
       intraday,
       caveats,

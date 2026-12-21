@@ -1,66 +1,55 @@
 import { NextRequest, NextResponse } from "next/server";
 import { yahooFetch } from "@/lib/yahoo";
 import {
-  DECISION_MIN, EGAP_MIN, FLAT_BAND_PCT, GAP_B, GAP_BANDS, GAP_RESID_SD, MODEL_PROVENANCE,
-  PRE_OPEN_LEGS, REGIME_MEASURED, RIDGE_LAMBDAS, FIT_SHRINK, normCdf,
-  buildLegVote, buildScore, buildSeries, edgeFrom, linfit, residualSd, gapBandByKey,
-  gradePrediction, istDateFromUnix, istUnix, pctChange, readMode, ridgeFit,
-  round2, round3, vixRegime,
+  DECISION_MIN, EGAP_MIN, FLAT_BAND_PCT, GAP_BANDS, GAP_INTERCEPT, MODEL_PROVENANCE,
+  NIFTY_CLOSE_HHMM, OPENING_TARGETS, PRE_OPEN_LEGS, RIDGE_LAMBDAS,
+  buildLegVote, buildScore, buildSeries, linfit, normCdf, gradePrediction, gapBandByKey,
+  istDateFromUnix, istUnix, pctChange, round2, round3, settledClose, shouldBeLive, signRidgeFit,
+  sinceCloseMove, vixRegime,
 } from "@/lib/opening";
-import type { Bar, Outcome, PriorIndex, Regime, Score, Verdict } from "@/lib/opening";
-import { OPENING_TARGETS, STALE_SHARE_WARN } from "@/lib/opening";
+import type { Bar, LegVote, Outcome, PriorIndex, Regime, Verdict } from "@/lib/opening";
 
-// Zero-lookahead audit of the LIVE model.
+// Zero-lookahead audit of the LIVE model — and of the one it replaced.
 //
 // This route is not a second model. It rebuilds the engine in
-// /api/opening/route.ts session by session, from the same PRE_OPEN_LEGS and
-// the same buildScore, and publishes what it measures. Three things make the
-// number trustworthy:
+// /api/opening/route.ts session by session, from the same PRE_OPEN_LEGS, the
+// same `sinceCloseMove` reading and the same `buildScore`, and publishes what
+// it measures. Three things make the number trustworthy:
 //
-//   1. WINDOW-AWARE RECONSTRUCTION. Each leg is rebuilt from the last print
-//      that its OWN market had produced at 09:00 IST on the decision date.
-//      Hourly bars settle at their stamp + 1h, and only a fully settled bar is
-//      readable, so there is no look-ahead. The previous build read every leg
-//      from the prior DAILY close — ~23h stale for the overnight futures and
-//      ~22h for Asia, while the live desk read both fresh. It was grading a
-//      model nobody ran. If hourly history is unavailable for a symbol the
-//      route degrades to the prior daily close and says so per leg.
+//   1. ZERO LOOKAHEAD. Each leg is read from the last 1h bar that had fully
+//      settled by 09:00 IST on the session date, against the last 1h bar
+//      settled by Nifty's 15:30 IST close on the session before. Yahoo stamps
+//      a bar at its start, so a bar is only readable an hour after its stamp.
 //
 //   2. THE TARGET IS THE GAP. An "opening" desk predicts the open vs the prior
 //      close, so that is what is graded. The close-to-close day return is
 //      reported alongside as a secondary, never substituted for the target.
 //
-//   3. NOTHING LEAVES THE DENOMINATOR, AND THE BENCHMARK IS LIKE-FOR-LIKE.
-//      Every session with a usable gap counts, including the FLAT verdicts that
+//   3. NOTHING LEAVES THE DENOMINATOR, AND THE BENCHMARKS ARE LIKE-FOR-LIKE.
+//      Every session with a usable gap counts, including FLAT verdicts that
 //      missed. The directional headline is struck against the best single
-//      always-call on exactly the sessions the model called — not a different
-//      sample, not a flattering average.
+//      always-call on exactly the sessions the model called; and the PREVIOUS
+//      ENGINE is rebuilt on exactly the same sessions, so "better than before"
+//      is a measurement on this page rather than a claim in a commit message.
 //
-// WALK-FORWARD, NOT IN-SAMPLE. The weights are re-fitted on 60-session folds
-// and each fold is scored only on strictly later sessions. The in-sample
-// numbers are published too, explicitly labelled, because a fitted model that
-// only reports its own training fit is a press release.
+// WALK-FORWARD, NOT IN-SAMPLE. The betas are re-fitted every 20 sessions on
+// strictly earlier sessions only, and each block is scored before the model has
+// seen it. The in-sample numbers are published too, explicitly labelled.
 //
 // HONEST LIMITS, stated on the payload and rendered on the desk:
-//   - Hourly reconstruction costs up to 60 min of staleness on the 24h legs
-//     versus the live tick, so live accuracy is a lower bound on the sign
-//     agreement and a fair comparison on the magnitude.
+//   - The rebuild reads settled 1h bars, so a 24h leg is up to 60 min older at
+//     09:00 than the live tick the desk reads. Live is, if anything, better
+//     informed than what is graded here.
 //   - Breadth has no clean historical snapshot at 09:00 IST, so it is NOT in
-//     this model. The live prediction excludes it too — only the separately
-//     labelled CONFIRM model uses it.
-//   - 494 sessions is a short sample for a 16-parameter fit. That is exactly
-//     why the shipped weights are shrunk 30% toward the hand prior and why the
-//     gate is published as a sweep rather than a single number.
+//     the model. Only the separately labelled CONFIRM model uses it.
+//   - Yahoo serves ~730 days of 1h history, which caps the sample.
 
 const num = (v: unknown): number | null => (typeof v === "number" && isFinite(v) ? v : null);
 
-const BAR_S = 3600;
-// Warm-up before the first scored fold, in sessions. Long enough that every
-// fold fits the ridge AND both magnitude bands on a full year of data — an
-// early fold trained on 120 sessions produced band slopes that swung 0.38-0.58
-// and dragged the published median down with them.
+// Warm-up before the first scored block, in sessions: a full year, so every
+// fold fits ten betas and two residual bands on enough data to be stable.
 const WARMUP = 240;
-const BLOCK = 60;
+const BLOCK = 20;
 
 interface HourBar { ts: number; close: number }
 
@@ -163,53 +152,73 @@ async function hourlySeries(symbol: string): Promise<HourBar[] | null> {
   }
 }
 
-/**
- * The leg reading available for a decision made at DECISION_MIN IST on `date`.
- * Yahoo stamps hourly bars at their START, so a bar stamped t covers
- * [t, t+3600). Requiring `ts + 3600 <= T` means the bar had fully settled
- * before the decision — strictly zero look-ahead.
- */
-function legReading(
-  date: string,
-  spec: typeof PRE_OPEN_LEGS[number],
-  daily: Series2 | null,
-  hourly: HourBar[] | null
-): { chg: number | null; last: number | null; barDate: string | null; how: string } {
-  if (!daily) return { chg: null, last: null, barDate: null, how: "NO_TAPE" };
-  const refKey = daily.prior.floor(date);
-  if (refKey === null) return { chg: null, last: null, barDate: null, how: "NO_TAPE" };
-  const refClose = daily.rets.get(refKey) !== undefined
-    ? daily.bars[daily.prior.floorIndex(refKey)].close
-    : null;
-  if (refClose === null) return { chg: null, last: null, barDate: refKey, how: "NO_REF" };
 
-  const mode = readMode(spec, DECISION_MIN);
-  if (mode === "LIVE" && hourly) {
-    const T = istUnix(date, `${String(Math.floor(DECISION_MIN / 60)).padStart(2, "0")}:${String(DECISION_MIN % 60).padStart(2, "0")}`);
-    let lo = 0, hi = hourly.length - 1, ans = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (hourly[mid].ts + BAR_S <= T) { ans = mid; lo = mid + 1; } else hi = mid - 1;
-    }
-    if (ans >= 0) {
-      const chg = pctChange(hourly[ans].close, refClose);
-      if (chg !== null && Math.abs(chg) <= spec.plausiblePct)
-        return { chg, last: hourly[ans].close, barDate: refKey, how: "LIVE_1H" };
-    }
-  }
-  // PRIOR: the last completed session that had closed by the decision minute.
-  const priorKey = daily.prior.floor(date);
-  if (priorKey === null) return { chg: null, last: null, barDate: null, how: "NO_TAPE" };
-  const chg = daily.rets.get(priorKey) ?? null;
-  if (chg === null || Math.abs(chg) > spec.plausiblePct)
-    return { chg: null, last: null, barDate: priorKey, how: "TAIL" };
-  return {
-    chg,
-    last: daily.bars[daily.prior.floorIndex(priorKey)].close,
-    barDate: priorKey,
-    how: hourly ? "PRIOR_CLOSE" : "PRIOR_CLOSE_NO_HOURLY",
-  };
+// ---- the PREVIOUS engine, rebuilt for comparison only -----------------------
+// What the desk published before the since-close engine: fifteen legs, each read
+// against its OWN previous daily close, turned into a deadbanded tanh vote,
+// weight-averaged into an edge, and mapped to a gap through a per-regime band.
+// It is never served live. It is here so every rebuild grades the new engine
+// against the old one on the same sessions.
+interface LegacyLeg {
+  key: string; symbol: string; w: number; scale: number; dead: number;
+  invert: boolean; plaus: number;
+  /** LIVE: 1h bar settled by 09:00 vs prior daily close. CC: prior daily close-to-close. */
+  read: "LIVE" | "CC";
 }
+const LEGACY_LEGS: LegacyLeg[] = [
+  { key: "ES", symbol: "ES=F", w: 0.118, scale: 0.45, dead: 0.10, invert: false, plaus: 9, read: "LIVE" },
+  { key: "NQ", symbol: "NQ=F", w: 0.099, scale: 0.60, dead: 0.12, invert: false, plaus: 12, read: "LIVE" },
+  { key: "YM", symbol: "YM=F", w: 0.116, scale: 0.40, dead: 0.10, invert: false, plaus: 9, read: "LIVE" },
+  { key: "N225", symbol: "^N225", w: 0.074, scale: 0.80, dead: 0.25, invert: false, plaus: 9, read: "LIVE" },
+  { key: "HSI", symbol: "^HSI", w: 0.075, scale: 0.90, dead: 0.30, invert: false, plaus: 12, read: "LIVE" },
+  { key: "STI", symbol: "^STI", w: 0.052, scale: 0.50, dead: 0.20, invert: false, plaus: 6, read: "LIVE" },
+  { key: "SPX", symbol: "^GSPC", w: 0.061, scale: 0.70, dead: 0.25, invert: false, plaus: 12, read: "CC" },
+  { key: "NDX", symbol: "^IXIC", w: 0.052, scale: 0.90, dead: 0.30, invert: false, plaus: 12, read: "CC" },
+  { key: "DJI", symbol: "^DJI", w: 0.071, scale: 0.50, dead: 0.20, invert: false, plaus: 12, read: "CC" },
+  { key: "USDINR", symbol: "INR=X", w: 0.060, scale: 0.25, dead: 0.08, invert: true, plaus: 3, read: "LIVE" },
+  { key: "CRUDE", symbol: "CL=F", w: 0.049, scale: 2.50, dead: 0.90, invert: true, plaus: 12, read: "LIVE" },
+  { key: "GOLD", symbol: "GC=F", w: 0.054, scale: 1.00, dead: 0.40, invert: false, plaus: 8, read: "LIVE" },
+  { key: "DXY", symbol: "DX-Y.NYB", w: 0.056, scale: 0.40, dead: 0.12, invert: true, plaus: 3, read: "LIVE" },
+  { key: "UST10Y", symbol: "^TNX", w: 0.014, scale: 1.60, dead: 0.60, invert: true, plaus: 6, read: "CC" },
+  { key: "USVIX", symbol: "^VIX", w: 0.047, scale: 9.00, dead: 3.00, invert: true, plaus: 60, read: "CC" },
+];
+/** The previous engine's per-regime gap bands and publish gate. */
+const LEGACY_BANDS = { CALM: { a: 0.03, b: 0.43, sd: 0.36 }, REST: { a: 0.04, b: 0.59, sd: 0.49 } };
+const LEGACY_GATE = 0.25;
+
+function legacyForecast(
+  date: string,
+  daily: Array<Series2 | null>,
+  hourly: Array<HourBar[] | null>,
+  regime: Regime | null
+): { egap: number | null; probUp: number | null } {
+  const T = istUnix(date, DECISION_HHMM);
+  let num_ = 0, den = 0;
+  LEGACY_LEGS.forEach((l, k) => {
+    const d = daily[k];
+    if (!d) return;
+    const pi = d.prior.floorIndex(date);
+    if (pi < 0) return;
+    let chg: number | null = null;
+    if (l.read === "LIVE" && hourly[k]) {
+      const now = settledClose(hourly[k]!, T);
+      chg = now ? pctChange(now.close, d.bars[pi]!.close) : null;
+    } else {
+      chg = d.rets.get(d.bars[pi]!.date) ?? null;
+    }
+    if (chg === null || Math.abs(chg) > l.plaus) return;
+    const s = l.invert ? -chg : chg;
+    const a = Math.abs(s);
+    const v = a <= l.dead ? 0 : Math.sign(s) * Math.tanh((a - l.dead) / Math.max(l.scale - l.dead, 1e-6));
+    num_ += l.w * v; den += l.w;
+  });
+  if (den <= 0) return { egap: null, probUp: null };
+  const b = regime === "CALM" ? LEGACY_BANDS.CALM : LEGACY_BANDS.REST;
+  const egap = b.a + b.b * (num_ / den);
+  return { egap, probUp: normCdf(egap / b.sd) };
+}
+
+const DECISION_HHMM = `${String(Math.floor(DECISION_MIN / 60)).padStart(2, "0")}:${String(DECISION_MIN % 60).padStart(2, "0")}`;
 
 const hitPct = (xs: number[]) => (xs.length ? round2((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) : null);
 const avg = (xs: number[]) => (xs.length ? round3(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
@@ -217,33 +226,15 @@ const avg = (xs: number[]) => (xs.length ? round3(xs.reduce((a, b) => a + b, 0) 
 interface Row {
   date: string; edge: number | null; egap: number | null; coverage: number; staleShare: number; verdict: Verdict;
   regime: Regime | null; conflict: boolean;
-  /** Live-engine confidence at this session, and the factor disagreement that fed it. */
-  confidence: number; disagreement: number | null;
+  /** P(the verdict is graded a hit), as the desk would have printed it. */
+  confidence: number; probUp: number | null;
   gapPct: number | null; dayPct: number | null;
   gapOutcome: Outcome; dayOutcome: Outcome;
 }
 
-/**
- * The live confidence formula, reproduced exactly so the scorecard can grade
- * the number the desk actually publishes. Copied rather than imported because
- * `buildScore` takes the whole leg vote array; here we have the already-folded
- * edge and the session's tape quality, which is all the formula consumes.
- *
- * Any change to the formula in lib/opening.ts must be mirrored here or the
- * calibration table grades a confidence the desk does not print.
- */
-function confidenceOf(
-  verdict: Verdict, egap: number | null, coverage: number,
-  staleShare: number, disagreement: number | null, conflict: boolean
-): number {
-  if (verdict === "NO_DATA" || egap === null) return 0;
-  const gate = conflict ? EGAP_MIN * 1.5 : EGAP_MIN;
-  const mag = Math.abs(egap);
-  const margin = verdict === "FLAT" ? 0 : Math.min(1, (mag - gate) / gate);
-  const fresh = 1 - Math.min(1, staleShare / STALE_SHARE_WARN);
-  const agree = disagreement === null ? 1 : Math.max(0.55, 1 - Math.min(1, disagreement / 0.45) * 0.45);
-  return round3(coverage * fresh * agree * (0.45 + 0.55 * Math.max(margin, 0)));
-}
+/** Directional verdict from a forecast at a gate, in forecast percent. */
+const callAt = (egap: number | null, gate: number): Verdict =>
+  egap === null ? "NO_DATA" : Math.abs(egap) >= gate ? (egap > 0 ? "GREEN" : "RED") : "FLAT";
 
 /** The like-for-like headline. Model and benchmark on the SAME sessions. */
 function headline(rows: Row[]) {
@@ -253,8 +244,8 @@ function headline(rows: Row[]) {
   const up = dirSet.filter((r) => (r.gapPct ?? 0) > 0).length;
   const dn = dirSet.length - up;
   const agree = dirSet.filter((r) => (r.gapPct ?? 0) > 0 === (r.verdict === "GREEN")).length;
-  const g = dirCall.filter((r) => r.verdict === "GREEN").map((r) => r.gapPct!).filter((v): v is number => v !== null);
-  const rd = dirCall.filter((r) => r.verdict === "RED").map((r) => r.gapPct!).filter((v): v is number => v !== null);
+  const g = dirCall.filter((r) => r.verdict === "GREEN").map((r) => r.gapPct).filter((v): v is number => v !== null);
+  const rd = dirCall.filter((r) => r.verdict === "RED").map((r) => r.gapPct).filter((v): v is number => v !== null);
   const flat = graded.filter((r) => r.verdict === "FLAT");
   const sd = (a: number[]) => (a.length > 2 ? Math.sqrt(a.reduce((s, v) => s + (v - avg(a)!) ** 2, 0) / (a.length - 1)) : null);
   const greenMean = avg(g), redMean = avg(rd);
@@ -266,15 +257,12 @@ function headline(rows: Row[]) {
   })();
   /**
    * PRECISION — the share of the total |gap| the model selected that it called
-   * in the right direction. This is the metric that is actually comparable
-   * across gates with different call counts: sign agreement moves with which
-   * sessions a gate happens to select, precision does not reward that.
+   * in the right direction. Comparable across gates with different call counts.
    */
   const picked = dirCall.reduce((s, r) => s + Math.abs(r.gapPct ?? 0), 0);
   const right = dirCall.filter((r) => (r.gapPct ?? 0) > 0 === (r.verdict === "GREEN")).reduce((s, r) => s + Math.abs(r.gapPct ?? 0), 0);
-  const xs = rows.filter((r) => r.edge !== null).map((r) => r.edge as number);
-  const ys = rows.filter((r) => r.edge !== null).map((r) => r.gapPct as number);
-  const fit = linfit(xs, ys);
+  const pts = rows.filter((r) => r.egap !== null && r.gapPct !== null);
+  const fit = linfit(pts.map((r) => r.egap as number), pts.map((r) => r.gapPct as number));
   return {
     graded: graded.length,
     dirCalls: dirCall.length,
@@ -287,31 +275,39 @@ function headline(rows: Row[]) {
     precisionPct: picked > 0 ? round2((right / picked) * 100) : null,
     flatCalls: flat.length,
     flatHitPct: flat.length ? round2((flat.filter((x) => Math.abs(x.gapPct ?? 0) <= FLAT_BAND_PCT).length / flat.length) * 100) : null,
+    /** Realised gap per 1% of forecast gap. 1.0 = the forecast is the right size. */
     slope: fit ? round3(fit.b) : null,
+    /** Correlation of the forecast gap with the realised gap. */
     corr: fit ? round3(fit.r) : null,
   };
 }
 
-/** Brier score on the published P(gap up). Lower is better; 0.25 = a coin. */
-function brier(rows: Row[], probs: Array<number | null>): number | null {
-  const xs: number[] = [], ys: number[] = [];
-  rows.forEach((r, i) => {
-    const p = probs[i];
-    if (p === null || r.gapPct === null) return;
-    xs.push(p);
-    ys.push(r.gapPct > 0 ? 1 : 0);
-  });
-  if (xs.length < 20) return null;
-  return round3(xs.reduce((a, p, i) => a + (p - ys[i]) ** 2, 0) / xs.length);
+/** Brier score on P(gap up). Lower is better; 0.25 = a coin. */
+function brier(rows: Row[]): number | null {
+  const ps = rows.filter((r) => r.probUp !== null && r.gapPct !== null);
+  if (ps.length < 20) return null;
+  return round3(ps.reduce((a, r) => a + ((r.probUp as number) - ((r.gapPct as number) > 0 ? 1 : 0)) ** 2, 0) / ps.length);
+}
+
+/** RMSE of the forecast vs the unconditional mean gap of the same rows. */
+function rmse(rows: Row[]) {
+  const ps = rows.filter((r) => r.egap !== null && r.gapPct !== null);
+  if (!ps.length) return { rmseModel: null, rmseBase: null, rmseGainPct: null };
+  const m = ps.reduce((a, r) => a + (r.gapPct as number), 0) / ps.length;
+  const model = Math.sqrt(ps.reduce((a, r) => a + ((r.egap as number) - (r.gapPct as number)) ** 2, 0) / ps.length);
+  const base = Math.sqrt(ps.reduce((a, r) => a + (m - (r.gapPct as number)) ** 2, 0) / ps.length);
+  return { rmseModel: round3(model), rmseBase: round3(base), rmseGainPct: base ? round2(((base - model) / base) * 100) : null };
+}
+
+function scoreBlock(rows: Row[]) {
+  return { ...headline(rows), brier: brier(rows), ...rmse(rows) };
 }
 
 export async function GET(req: NextRequest) {
-  // Capped at 800 because the hourly reconstruction tops out at Yahoo's 730-day
+  // Capped at 800 because the 1h reconstruction tops out at Yahoo's 730-day
   // limit; asking for more would silently grade sessions the legs cannot see.
   const days = Math.max(60, Math.min(800, parseInt(req.nextUrl.searchParams.get("days") || "800", 10) || 800));
-  // The rebuild follows whatever index the live desk is showing. A scorecard
-  // that always grades NIFTY 50 while the desk is on NIFTY BANK is a scorecard
-  // about a different security than the one on screen.
+  // The rebuild follows whatever index the live desk is showing.
   const key = (req.nextUrl.searchParams.get("market") || "NIFTY").toUpperCase();
   const target = OPENING_TARGETS.find((m) => m.key === key) ?? OPENING_TARGETS[0]!;
   const identity = {
@@ -323,35 +319,32 @@ export async function GET(req: NextRequest) {
     alsoLeg: target.alsoLeg,
     /** Why a non-fitted index is graded against fitted constants. */
     transfer: target.calibrated
-      ? "MEASURED ON THIS INDEX — EVERY BAND AND THE GATE WERE FITTED HERE."
-      : `THE BAND SLOPES AND GATE BELOW WERE FITTED ON NIFTY 50. THIS REBUILD MEASURES THEM ON ${target.label} SO THE DRIFT ROW SHOWS HOW WRONG THE TRANSFER IS — DIRECTION CARRIES, MAGNITUDE IS A TRANSFER.`,
+      ? "MEASURED ON THIS INDEX — EVERY BETA, THE RESIDUAL BANDS AND THE GATE WERE FITTED HERE."
+      : `THE BETAS, RESIDUAL BANDS AND GATE WERE FITTED ON NIFTY 50. THE WALK-FORWARD BELOW REFITS THEM ON ${target.label}'S OWN GAPS, SO THE DRIFT TABLE SHOWS HOW WRONG THE TRANSFER IS — DIRECTION CARRIES, MAGNITUDE IS A TRANSFER.`,
   };
-  const cacheKey = `rb:${target.symbol}:${days}`;
+  const cacheKey = `rb2:${target.symbol}:${days}`;
   const cached = cacheGet(cacheKey);
   if (cached) return NextResponse.json(cached);
   try {
-    // A TAPE_CHECK market has no published verdict, by design: the legs print at
-    // 09:00 IST and a New York or Tokyo open has no validated session mapping.
-    // There is no prediction here, so there is nothing to grade. Saying so beats
-    // manufacturing a scorecard for a call the desk never makes.
     if (target.mode === "TAPE_CHECK") {
       const body = skipBody(
-        `${target.label} IS A TAPE CHECK, NOT A CALL. THE ENGINE'S LEGS ARE READ AT 09:00 IST AND THIS INDEX OPENS AT ${target.openHHMM} ${target.venue === "NYSE" || target.venue === "NASDAQ" ? "ET" : "LOCAL"}, SO THE LIVE DESK PUBLISHES NO VERDICT, NO GAP FORECAST AND NO PROBABILITY FOR IT. THERE IS NO PREDICTION TO SCORE — GRADING THE ENGINE'S INTERNAL NUMBER ANYWAY WOULD BE EXACTLY THE "SCORING A MODEL NOBODY RAN" ERROR THIS PANEL EXISTS TO REFUSE.`,
+        `${target.label} IS A TAPE CHECK, NOT A CALL. THE ENGINE'S LEGS ARE READ AT 09:00 IST AND THIS INDEX OPENS AT ${target.openHHMM} ${target.venue === "NYSE" || target.venue === "NASDAQ" ? "ET" : "LOCAL"}, SO THE LIVE DESK PUBLISHES NO VERDICT, NO GAP FORECAST AND NO PROBABILITY FOR IT. THERE IS NO PREDICTION TO SCORE — GRADING THE ENGINE'S INTERNAL NUMBER ANYWAY WOULD BE SCORING A MODEL NOBODY RAN.`,
         days, identity,
       );
       cacheSet(cacheKey, body);
       return NextResponse.json(body);
     }
-    const [series, vix, legDaily, legHourly] = await Promise.all([
+    // Every series the two engines need, fetched once: hourly for each new leg
+    // (re-used by the old engine wherever the symbol is shared), daily for the
+    // old engine's reference closes.
+    const legacyHourlyOnly = LEGACY_LEGS.filter((l) => l.read === "LIVE" && !PRE_OPEN_LEGS.some((p) => p.symbol === l.symbol)).map((l) => l.symbol);
+    const [series, vix, legHourly, extraHourly, legacyDaily] = await Promise.all([
       dailySeries(target.symbol),
       dailySeries("^INDIAVIX"),
-      Promise.all(PRE_OPEN_LEGS.map((l) => dailySeries(l.symbol))),
       Promise.all(PRE_OPEN_LEGS.map((l) => hourlySeries(l.symbol))),
+      Promise.all(legacyHourlyOnly.map((s) => hourlySeries(s))),
+      Promise.all(LEGACY_LEGS.map((l) => dailySeries(l.symbol))),
     ]);
-    // Yahoo serves as little as a single bar for some indices (^CNXAUTO is the
-    // live example). A 60-session rebuild is impossible on one bar, and a 502
-    // for an index the desk happily offers in its own rail reads as a crash
-    // rather than as a missing measurement. So it is reported as one.
     if (!series || series.bars.length < 60) {
       const have = series?.bars.length ?? 0;
       const body = skipBody(
@@ -361,285 +354,285 @@ export async function GET(req: NextRequest) {
       cacheSet(cacheKey, body);
       return NextResponse.json(body);
     }
-    const missing = PRE_OPEN_LEGS.filter((_, i) => !legDaily[i]).map((l) => l.short);
     const noHourly = PRE_OPEN_LEGS.filter((_, i) => !legHourly[i]).map((l) => l.short);
+    const hourlyBySymbol = new Map<string, HourBar[] | null>();
+    PRE_OPEN_LEGS.forEach((l, i) => hourlyBySymbol.set(l.symbol, legHourly[i] ?? null));
+    legacyHourlyOnly.forEach((s, i) => hourlyBySymbol.set(s, extraHourly[i] ?? null));
+    const legacyHourly = LEGACY_LEGS.map((l) => hourlyBySymbol.get(l.symbol) ?? null);
+
+    // Only sessions the 1h history can actually see: a session before the
+    // first bar of the most-weighted legs would be graded as all-missing.
+    const firstTs = Math.max(...legHourly.filter((h): h is HourBar[] => !!h && h.length > 0).map((h) => h[0]!.ts));
+    const firstDate = isFinite(firstTs) ? istDateFromUnix(firstTs + 3 * 86400) : "9999-12-31";
 
     const vixClose = new Map((vix?.bars ?? []).map((b) => [b.date, b.close]));
-    const niftyIdx = new Map(series.bars.map((b, i) => [b.date, i]));
-    const dates = series.bars.map((b) => b.date).slice(-days);
+    const bars = series.bars;
+    const idxs = bars.map((b, i) => i).filter((i) => i > 0 && bars[i]!.date >= firstDate).slice(-days);
 
-    // ---- one pass: readings, live engine output, and the vote matrix ----
+    // ---- one pass: readings, the shipped engine, the old engine -------------
     const rows: Row[] = [];
+    const legacyRows: Row[] = [];
     const X: Array<Array<number | null>> = [];
-    const probsLive: Array<number | null> = [];
-    const howMix: Record<string, Record<string, number>> = {};
+    const reads: Array<Array<{ chg: number | null; last: number | null; barDate: string | null; priorOnly: boolean }>> = [];
+    const how: Record<string, Record<string, number>> = {};
+    const priorOnly = PRE_OPEN_LEGS.map((spec) => !shouldBeLive(spec, DECISION_MIN));
 
-    for (const date of dates) {
-const i = niftyIdx.get(date)!;
-      const session = series.bars[i];
-      const prevBar = i > 0 ? series.bars[i - 1] : null;
-
-      const reads = PRE_OPEN_LEGS.map((spec, k) => legReading(date, spec, legDaily[k], legHourly[k]));
-      PRE_OPEN_LEGS.forEach((spec, k) => {
-        howMix[spec.short] ??= {};
-        howMix[spec.short][reads[k].how] = (howMix[spec.short][reads[k].how] ?? 0) + 1;
+    for (const i of idxs) {
+      const session = bars[i]!;
+      const prev = bars[i - 1]!;
+      const refAt = istUnix(prev.date, NIFTY_CLOSE_HHMM);
+      const T = istUnix(session.date, DECISION_HHMM);
+      const rd = PRE_OPEN_LEGS.map((spec, k) => {
+        const h = legHourly[k];
+        const m = h ? sinceCloseMove(h, refAt, T) : { chg: null, last: null, ref: null, at: null };
+        const tag = !h ? "NO_HOURLY" : m.chg === null ? "NO_PRINT" : Math.abs(m.chg) > spec.plausiblePct ? "TAIL" : priorOnly[k] ? "SHUT_AT_0900" : "LIVE_1H";
+        how[spec.short] ??= {};
+        how[spec.short]![tag] = (how[spec.short]![tag] ?? 0) + 1;
+        return { chg: m.chg, last: m.last, barDate: m.at !== null ? istDateFromUnix(m.at) : null, priorOnly: priorOnly[k]! };
       });
-      const votes = PRE_OPEN_LEGS.map((spec, k) =>
-        buildLegVote(spec, { chg: reads[k].chg, last: reads[k].last, barDate: reads[k].barDate, priorOnly: reads[k].how.startsWith("PRIOR") })
-      );
-      const vixKey = vix?.prior.floor(date) ?? null;
-      const score: Score = buildScore(votes, vixRegime(vixKey ? vixClose.get(vixKey) ?? null : null));
+      reads.push(rd);
+      const votes = PRE_OPEN_LEGS.map((spec, k) => buildLegVote(spec, rd[k]!));
+      X.push(votes.map((v) => v.chg));
+      const vixKey = vix?.prior.floor(session.date) ?? null;
+      const regime = vixRegime(vixKey ? vixClose.get(vixKey) ?? null : null);
+      const score = buildScore(votes, regime);
 
       // The gap is what this desk predicts: today's open vs the prior close.
-      const gapPct =
-        session.open !== null && session.open !== undefined && prevBar
-          ? pctChange(session.open, prevBar.close)
-          : null;
-      const dayPct = pctChange(session.close, prevBar ? prevBar.close : null);
-      const { gap, day } = gradePrediction(score.verdict, gapPct, dayPct, FLAT_BAND_PCT);
-
-rows.push({
-        date, edge: score.edge, coverage: score.coverage, staleShare: score.staleShare,
-        verdict: score.verdict, regime: score.regime, conflict: score.conflict, egap: score.expectedGapPct,
-        confidence: score.confidence, disagreement: score.disagreement,
+      const gapPct = session.open !== null && session.open !== undefined ? pctChange(session.open, prev.close) : null;
+      const dayPct = pctChange(session.close, prev.close);
+      const g = gradePrediction(score.verdict, gapPct, dayPct, FLAT_BAND_PCT);
+      const base = {
+        date: session.date,
         gapPct: gapPct === null ? null : round2(gapPct),
         dayPct: dayPct === null ? null : round2(dayPct),
-        gapOutcome: gap, dayOutcome: day,
+        regime,
+      };
+      rows.push({
+        ...base, edge: score.edge, egap: score.expectedGapPct, coverage: score.coverage, staleShare: score.staleShare,
+        verdict: score.verdict, conflict: score.conflict, confidence: score.confidence, probUp: score.probUp,
+        gapOutcome: g.gap, dayOutcome: g.day,
       });
-      probsLive.push(score.probUp);
-      X.push(votes.map((v) => v.vote));
+      const old = legacyForecast(session.date, legacyDaily, legacyHourly, regime);
+      const ov = callAt(old.egap, LEGACY_GATE);
+      const og = gradePrediction(ov, gapPct, dayPct, FLAT_BAND_PCT);
+      legacyRows.push({
+        ...base, edge: old.probUp === null ? null : round3(2 * old.probUp - 1), egap: old.egap === null ? null : round3(old.egap),
+        coverage: 1, staleShare: 0, verdict: ov, conflict: false, confidence: 0, probUp: old.probUp,
+        gapOutcome: og.gap, dayOutcome: og.day,
+      });
     }
 
     const Y = rows.map((r) => r.gapPct ?? 0);
-    const prior: Record<string, number> = Object.fromEntries(PRE_OPEN_LEGS.map((l) => [l.key, l.priorWeight]));
+    const bandOf = (i: number) => (rows[i]!.regime === "CALM" ? "CALM" : "REST");
 
     // ---- WALK-FORWARD: refit on strictly-earlier rows, score the next block --
     const oos: Row[] = [];
-    const oosProbs: Array<number | null> = [];
-    const foldInfo: Array<{ from: string; to: string; lam: number; rmse: number }> = [];
-    // Per-band fold coefficients. The forecast is regime-dependent, so the
-    // bands are what the shipped constants have to match.
-    const bandSlopes: Record<string, number[]> = { CALM: [], REST: [] };
-    const bandInts: Record<string, number[]> = { CALM: [], REST: [] };
-    const bandResid: Record<string, number[]> = { CALM: [], REST: [] };
-    const globalSlopes: number[] = [];
-    const globalResid: number[] = [];
-    const oosPred: Array<number | null> = [];
-    const oosBand: string[] = [];
-    const first = Math.min(WARMUP, Math.max(block0(rows.length), 1));
+    const oosLegacy: Row[] = [];
+    const foldBeta: Record<string, number[]> = Object.fromEntries(PRE_OPEN_LEGS.map((l) => [l.key, []]));
+    const foldInt: number[] = [];
+    const foldResid: Record<string, number[]> = { CALM: [], REST: [] };
+    const foldInfo: Array<{ from: string; to: string; lam: number }> = [];
+    const first = Math.min(WARMUP, Math.max(Math.floor(rows.length * 0.4), 1));
     for (let start = first; start < rows.length; start += BLOCK) {
-      const trainIdx = Array.from({ length: start }, (_, i) => i);
-      const fit = ridgeFit(X, Y, trainIdx, prior, RIDGE_LAMBDAS, FIT_SHRINK);
-      // magnitude model fitted on the training window only, per band
-      const bandTrain: Record<string, Array<{ x: number; y: number }>> = { CALM: [], REST: [] };
-      for (const i of trainIdx) {
-        const e = edgeFrom(X, i, fit.w);
-        if (e === null || rows[i]!.gapPct === null) continue;
-        (rows[i]!.regime === "CALM" ? bandTrain.CALM : bandTrain.REST).push({ x: e, y: rows[i]!.gapPct as number });
-      }
-      const bandFits: Record<string, { a: number; b: number; r: number } | null> = { CALM: null, REST: null };
-      for (const bk of ["CALM", "REST"] as const) {
-        const f = linfit(bandTrain[bk].map((p) => p.x), bandTrain[bk].map((p) => p.y));
-        if (f) {
-          bandFits[bk] = { a: f.a, b: f.b, r: residualSd(bandTrain[bk].map((p) => p.x), bandTrain[bk].map((p) => p.y), f) };
-          bandSlopes[bk]!.push(f.b);
-          bandInts[bk]!.push(f.a);
-          bandResid[bk]!.push(bandFits[bk]!.r);
-        }
-      }
-      const allTrain = [...bandTrain.CALM, ...bandTrain.REST];
-      const gf = linfit(allTrain.map((p) => p.x), allTrain.map((p) => p.y));
-      if (gf) {
-        globalSlopes.push(gf.b);
-        globalResid.push(residualSd(allTrain.map((p) => p.x), allTrain.map((p) => p.y), gf));
-      }
+      const trainIdx = Array.from({ length: start }, (_, i) => i).filter((i) => rows[i]!.gapPct !== null);
+      if (trainIdx.length < 60) continue;
+      const fit = signRidgeFit(X, Y, trainIdx, bandOf, RIDGE_LAMBDAS);
+      PRE_OPEN_LEGS.forEach((l) => foldBeta[l.key]!.push(fit.beta[l.key] ?? 0));
+      foldInt.push(fit.intercept);
+      for (const b of ["CALM", "REST"]) if (isFinite(fit.residSd[b] ?? NaN)) foldResid[b]!.push(fit.residSd[b]!);
+      const legSpread = Object.fromEntries(PRE_OPEN_LEGS.map((l) => [l.key, Math.abs(fit.beta[l.key] ?? 0) * (fit.sd[l.key] ?? 0)]));
       const to = Math.min(start + BLOCK, rows.length);
       for (let i = start; i < to; i++) {
-        const e = edgeFrom(X, i, fit.w);
-        const rg = rows[i]!.regime;
-        const bk: "CALM" | "REST" = rg === "CALM" ? "CALM" : "REST";
-        const bf = bandFits[bk] ?? bandFits.REST ?? bandFits.CALM ?? (gf ? { a: gf.a, b: gf.b, r: GAP_RESID_SD } : null);
-        const eg = bf && e !== null ? bf.a + bf.b * e : null;
-        const rs = bf ? bf.r : null;
-        const gate = rows[i]!.conflict ? EGAP_MIN * 1.5 : EGAP_MIN;
-        // The publish decision is made on the FORECAST, in forecast units.
-        const verdict: Verdict = eg === null ? "NO_DATA" : Math.abs(eg) >= gate ? (eg > 0 ? "GREEN" : "RED") : "FLAT";
-        const g = rows[i]!.gapPct;
-        const { gap, day } = gradePrediction(verdict, g, rows[i]!.dayPct, FLAT_BAND_PCT);
-        // Confidence is recomputed on the FOLD's own forecast, not carried over
-        // from the full-sample score: grading the in-sample confidence against an
-        // out-of-sample outcome is exactly the leak this scorecard exists to
-        // refuse.
-        const conf = confidenceOf(verdict, eg, rows[i]!.coverage, rows[i]!.staleShare, rows[i]!.disagreement, rows[i]!.conflict);
-        oos.push({ ...rows[i]!, edge: e === null ? null : round3(e), egap: eg === null ? null : round3(eg), verdict, confidence: conf, gapOutcome: gap, dayOutcome: day });
-        oosProbs.push(eg !== null && rs ? round3(normCdf(eg / rs)) : null);
-        oosPred.push(eg);
-        oosBand.push(bk);
+        const votes: LegVote[] = PRE_OPEN_LEGS.map((spec, k) => buildLegVote(spec, reads[i]![k]!, fit.beta[spec.key] ?? 0));
+        const s = buildScore(votes, rows[i]!.regime, { intercept: fit.intercept, residSd: fit.residSd, legSpread });
+        const g = gradePrediction(s.verdict, rows[i]!.gapPct, rows[i]!.dayPct, FLAT_BAND_PCT);
+        oos.push({
+          ...rows[i]!, edge: s.edge, egap: s.expectedGapPct, verdict: s.verdict, conflict: s.conflict,
+          confidence: s.confidence, probUp: s.probUp, gapOutcome: g.gap, dayOutcome: g.day,
+        });
+        oosLegacy.push(legacyRows[i]!);
       }
-      foldInfo.push({ from: rows[start]!.date, to: rows[to - 1]!.date, lam: fit.lam, rmse: round3(fit.valRmse) });
+      foldInfo.push({ from: rows[start]!.date, to: rows[to - 1]!.date, lam: fit.lam });
     }
-
-    const fullFit = ridgeFit(X, Y, rows.map((_, i) => i), prior, RIDGE_LAMBDAS, FIT_SHRINK);
-
-    // ---- magnitude forecast accuracy, OOS ----
-    const oosRows = oos.filter((r, i) => oosPred[i] !== null && r.gapPct !== null);
-    const oosPredVals = oosPred.filter((v): v is number => v !== null);
-    const oosGapVals = oosRows.map((r) => r.gapPct as number);
-    const baseMean = avg(oosGapVals) ?? 0;
-    const rmseModel = Math.sqrt(avg(oosRows.map((r, i) => (oosPredVals[i] - (r.gapPct as number)) ** 2)) ?? 0);
-    const rmseBase = Math.sqrt(avg(oosRows.map((r) => (baseMean - (r.gapPct as number)) ** 2)) ?? 0);
+    const allIdx = rows.map((_, i) => i).filter((i) => rows[i]!.gapPct !== null);
+    const fullFit = signRidgeFit(X, Y, allIdx, bandOf, RIDGE_LAMBDAS);
 
     // ---- drift guard: the live route runs on published constants. If what is
-    // measured here no longer matches what the desk is publishing, the desk
-    // says so out loud instead of quietly forecasting with a stale number.
-    const median = (a: number[]) => (a.length ? round3(a[a.length >> 1]!) : null);
-    const rng = (a: number[]) => {
-      if (!a.length) return [null, null] as [number | null, number | null];
+    // measured here no longer matches them, the desk says so out loud.
+    const median = (a: number[]) => {
+      if (!a.length) return null;
       const s = [...a].sort((x, y) => x - y);
-      return [round3(s[0]!), round3(s[s.length - 1]!)] as [number, number];
+      return round3(s[s.length >> 1]!);
     };
-    const bandsOut = GAP_BANDS.map((b) => {
-      const mi = median(bandInts[b.key] ?? []);
-      const mr = median(bandResid[b.key] ?? []);
-      const [lo, hi] = rng(bandSlopes[b.key] ?? []);
-      const sm = median(bandSlopes[b.key] ?? []);
+    const rng = (a: number[]): [number | null, number | null] => {
+      if (!a.length) return [null, null];
+      return [round3(Math.min(...a)), round3(Math.max(...a))];
+    };
+    const coefs = PRE_OPEN_LEGS.map((l) => {
+      const fb = foldBeta[l.key] ?? [];
       return {
-        key: b.key, label: b.label,
-        folds: (bandSlopes[b.key] ?? []).length,
-        slopeShipped: b.slope, slopeMeasured: sm, slopeRange: [lo, hi],
-        slopeDriftPct: sm === null ? null : round2(((sm - b.slope) / Math.abs(b.slope)) * 100),
-        interceptShipped: b.intercept, interceptMeasured: mi,
-        residSdShipped: b.residSd, residSdMeasured: mr,
+        key: l.key, short: l.short,
+        shipped: l.beta,
+        measured: median(fb),
+        range: rng(fb),
+        refit: round3(fullFit.beta[l.key] ?? 0),
       };
     });
+    const oosResid = (bk: string) => {
+      const rs = oos.filter((r) => (r.regime === "CALM" ? "CALM" : "REST") === bk && r.egap !== null && r.gapPct !== null)
+        .map((r) => (r.gapPct as number) - (r.egap as number));
+      if (rs.length < 3) return { sd: null as number | null, n: rs.length };
+      const m = rs.reduce((a, v) => a + v, 0) / rs.length;
+      return { sd: round3(Math.sqrt(rs.reduce((a, v) => a + (v - m) ** 2, 0) / (rs.length - 1))), n: rs.length };
+    };
+    const bandsOut = GAP_BANDS.map((b) => {
+      const o = oosResid(b.key);
+      return {
+        key: b.key, label: b.label,
+        residSdShipped: b.residSd, residSdMeasured: o.sd, n: o.n,
+        driftPct: o.sd === null ? null : round2(((o.sd - b.residSd) / b.residSd) * 100),
+      };
+    });
+    // Drift is judged on the forecast itself: the shipped constants and the
+    // full-sample refit, applied to the same sessions. If they disagree by more
+    // than a fifth of the gap's own spread, the published constants are stale.
+    const shippedPred = rows.map((r) => r.egap);
+    const refitPred = rows.map((_, i) => fullFit.intercept + PRE_OPEN_LEGS.reduce((s, l, k) => {
+      const v = X[i]![k];
+      return s + (fullFit.beta[l.key] ?? 0) * (v === null ? 0 : Math.max(-3, Math.min(3, v)));
+    }, 0));
+    const diffs = shippedPred.map((p, i) => (p === null ? null : p - refitPred[i]!)).filter((v): v is number => v !== null);
+    const gapSd = (() => {
+      const g = rows.map((r) => r.gapPct).filter((v): v is number => v !== null);
+      const m = g.reduce((a, v) => a + v, 0) / (g.length || 1);
+      return Math.sqrt(g.reduce((a, v) => a + (v - m) ** 2, 0) / Math.max(1, g.length - 1));
+    })();
+    const forecastDrift = diffs.length ? Math.sqrt(diffs.reduce((a, v) => a + v * v, 0) / diffs.length) : null;
     const drift = {
+      coefs,
+      interceptShipped: GAP_INTERCEPT,
+      interceptMeasured: median(foldInt),
       bands: bandsOut,
-      globalSlopeMed: median(globalSlopes),
-      globalResidSdMed: median(globalResid),
-      stale: bandsOut.some((b) => b.slopeDriftPct !== null && Math.abs(b.slopeDriftPct) > 20),
-      note: "IF A MEASURED BAND SLOPE DRIFTS >20% FROM THE PUBLISHED ONE, THE PUBLISHED CONSTANTS ARE STALE AND THE LIVE FORECAST IS OVER- OR UNDER-STATING EVERY CALL IN THAT REGIME.",
+      /** RMS difference between the shipped and refit forecasts, gap %. */
+      forecastDriftPct: forecastDrift === null ? null : round3(forecastDrift),
+      stale: forecastDrift !== null && gapSd > 0 ? forecastDrift > 0.2 * gapSd : null,
+      note: "IF THE SHIPPED BETAS AND A REFIT ON THE CURRENT SAMPLE DISAGREE BY MORE THAN A FIFTH OF THE GAP'S OWN SPREAD, THE PUBLISHED CONSTANTS ARE STALE AND EVERY LIVE FORECAST IS OFF BY THAT MUCH.",
     };
 
     // ---- per-leg evidence, on the whole sample, clearly labelled -----------
     const legEvidence = PRE_OPEN_LEGS.map((spec, a) => {
       const pts: Array<{ x: number; y: number }> = [];
       for (let i = 0; i < rows.length; i++) {
-        const v = X[i][a];
-        if (v === null || rows[i].gapPct === null) continue;
-        pts.push({ x: v, y: rows[i].gapPct as number });
+        const v = X[i]![a];
+        if (v === null || v === undefined || rows[i]!.gapPct === null) continue;
+        pts.push({ x: v, y: rows[i]!.gapPct as number });
       }
       const fit = linfit(pts.map((p) => p.x), pts.map((p) => p.y));
-      const dirSet = pts.filter((p) => Math.abs(p.y) > FLAT_BAND_PCT);
-      const agree = dirSet.filter((p) => (p.y > 0) === (p.x > 0)).length;
+      const dirSet = pts.filter((p) => Math.abs(p.y) > FLAT_BAND_PCT && p.x !== 0);
+      const agree = dirSet.filter((p) => (p.y > 0) === (p.x * spec.sign > 0)).length;
       return {
         key: spec.key, short: spec.short, group: spec.group, symbol: spec.symbol,
         n: pts.length,
         r: fit ? round3(fit.r) : null,
         signAgree: dirSet.length ? round2((agree / dirSet.length) * 100) : null,
-        weight: round3(spec.weight), priorWeight: round3(spec.priorWeight),
-        fittedWeight: round3(fullFit.w[spec.key] ?? 0),
-        how: howMix[spec.short] ?? {},
+        sign: spec.sign,
+        beta: spec.beta,
+        betaRefit: round3(fullFit.beta[spec.key] ?? 0),
+        weight: round3(spec.weight),
+        how: how[spec.short] ?? {},
         note: spec.note,
       };
     });
 
-    // ---- calibration: measured outcome per edge bucket -------------------
+    // ---- calibration: measured outcome per SCORE bucket ---------------------
     const buckets: Array<{ key: string; label: string; test: (e: number) => boolean }> = [
-      { key: "STRONG_UP", label: "EDGE ≥ +0.60", test: (e) => e >= 0.6 },
-      { key: "UP", label: "+0.30 ≤ EDGE < +0.60", test: (e) => e >= 0.3 && e < 0.6 },
-      { key: "MILD_UP", label: "0 < EDGE < +0.30", test: (e) => e > 0 && e < 0.3 },
-      { key: "FLAT", label: "INSIDE GATE (|EDGE| < 0.30)", test: (e) => Math.abs(e) < 0.3 },
-      { key: "MILD_DN", label: "−0.30 < EDGE < 0", test: (e) => e < 0 && e > -0.3 },
-      { key: "DN", label: "−0.60 ≤ EDGE < −0.30", test: (e) => e >= -0.6 && e < -0.3 },
-      { key: "STRONG_DN", label: "EDGE ≤ −0.60", test: (e) => e <= -0.6 },
+      { key: "STRONG_UP", label: "SCORE ≥ +0.60 (P UP ≥ 80%)", test: (e) => e >= 0.6 },
+      { key: "UP", label: "+0.30 … +0.60", test: (e) => e >= 0.3 && e < 0.6 },
+      { key: "MILD_UP", label: "0 … +0.30", test: (e) => e > 0 && e < 0.3 },
+      { key: "MILD_DN", label: "−0.30 … 0", test: (e) => e <= 0 && e > -0.3 },
+      { key: "DN", label: "−0.60 … −0.30", test: (e) => e > -0.6 && e <= -0.3 },
+      { key: "STRONG_DN", label: "SCORE ≤ −0.60 (P UP ≤ 20%)", test: (e) => e <= -0.6 },
     ];
     const calibration = buckets.map((b) => {
       const inB = oos.filter((r) => r.edge !== null && b.test(r.edge));
-      const dg = inB.filter((r) => Math.abs(r.gapPct ?? 0) > FLAT_BAND_PCT && r.verdict !== "FLAT");
+      const dg = inB.filter((r) => Math.abs(r.gapPct ?? 0) > FLAT_BAND_PCT);
+      const stated = avg(inB.map((r) => r.probUp).filter((v): v is number => v !== null));
       return {
         key: b.key, label: b.label, n: inB.length,
+        /** Share of these sessions that opened above the prior close. */
+        upPct: hitPct(inB.filter((r) => r.gapPct !== null).map((r) => ((r.gapPct as number) > 0 ? 1 : 0))),
+        /** Mean P(up) the desk printed for them. */
+        statedUpPct: stated === null ? null : round2(stated * 100),
         gapHitPct: hitPct(inB.map((r) => (r.gapOutcome === "HIT" || r.gapOutcome === "FLAT_HIT") ? 1 : 0)),
         avgGapPct: avg(inB.map((r) => r.gapPct).filter((v): v is number => v !== null)),
         dirN: dg.length,
-        dirSignPct: dg.length ? hitPct(dg.map((r) => (((r.gapPct as number) > 0) === (r.verdict === "GREEN") ? 1 : 0))) : null,
+        dirSignPct: dg.length ? hitPct(dg.map((r) => (((r.gapPct as number) > 0) === ((r.edge as number) > 0) ? 1 : 0))) : null,
       };
     });
 
     // ---- confidence calibration --------------------------------------------
-    // The question the scorecard exists to answer: when the desk says "60%
-    // confident", how often is it right, and how much move did being right
-    // actually capture? Edge buckets answer a different question (is the signal
-    // big), which is why both tables exist.
-    //
-    // Bins are on the PUBLISHED confidence, not on an edge proxy, so a reader
-    // can look at a live call, see its confidence, and find the matching row.
+    // Confidence is now a probability — P(this verdict is graded a hit) — so
+    // the test is the plain one: in each band, did the stated probability come
+    // true as often as it said? Every verdict is graded, FLAT included, with
+    // the same grading function the session log uses.
     const CONF_BANDS: Array<{ key: string; label: string; lo: number; hi: number }> = [
-      { key: "C70", label: "≥ 70%", lo: 0.7, hi: 1.01 },
+      { key: "C90", label: "≥ 90%", lo: 0.9, hi: 1.01 },
+      { key: "C80", label: "80 – 90%", lo: 0.8, hi: 0.9 },
+      { key: "C70", label: "70 – 80%", lo: 0.7, hi: 0.8 },
       { key: "C60", label: "60 – 70%", lo: 0.6, hi: 0.7 },
       { key: "C50", label: "50 – 60%", lo: 0.5, hi: 0.6 },
-      { key: "C40", label: "40 – 50%", lo: 0.4, hi: 0.5 },
-      { key: "C30", label: "30 – 40%", lo: 0.3, hi: 0.4 },
-      { key: "C20", label: "20 – 30%", lo: 0.2, hi: 0.3 },
-      { key: "C00", label: "< 20%", lo: 0, hi: 0.2 },
+      { key: "C00", label: "< 50%", lo: 0, hi: 0.5 },
     ];
     const confBands = CONF_BANDS.map((b) => {
-      const inB = oos.filter((r) => r.confidence >= b.lo && r.confidence < b.hi && r.gapPct !== null);
-      // A band is graded only on calls the desk actually made. FLAT calls get a
-      // confidence (the formula floors at 0.45 × tape quality) but "was the
-      // direction right" is not a question about them.
+      const inB = oos.filter((r) => r.verdict !== "NO_DATA" && r.confidence >= b.lo && r.confidence < b.hi && r.gapPct !== null);
       const calls = inB.filter((r) => r.verdict === "GREEN" || r.verdict === "RED");
-      const dirSet = calls.filter((r) => Math.abs(r.gapPct as number) > FLAT_BAND_PCT);
-      const right = dirSet.filter((r) => (r.gapPct as number) > 0 === (r.verdict === "GREEN"));
-      const wrong = dirSet.filter((r) => !right.includes(r));
-      const hitRate = dirSet.length ? round2((right.length / dirSet.length) * 100) : null;
+      const right = inB.filter((r) => isHitOutcome(r.gapOutcome));
+      const wrong = inB.filter((r) => !isHitOutcome(r.gapOutcome));
+      const hitRate = inB.length ? round2((right.length / inB.length) * 100) : null;
       const stated = avg(inB.map((r) => r.confidence));
-      const rightGap = right.map((r) => Math.abs(r.gapPct as number));
-      const wrongGap = wrong.map((r) => Math.abs(r.gapPct as number));
+      const rightGap = right.filter((r) => r.verdict !== "FLAT").map((r) => Math.abs(r.gapPct as number));
+      const wrongGap = wrong.filter((r) => r.verdict !== "FLAT").map((r) => Math.abs(r.gapPct as number));
       const avgRight = avg(rightGap), avgWrong = avg(wrongGap);
       return {
         key: b.key, label: b.label,
         lo: b.lo, hi: Math.min(1, b.hi),
         n: inB.length,
         calls: calls.length,
-        dirN: dirSet.length,
+        dirN: inB.length,
         right: right.length,
         wrong: wrong.length,
         hitPct: hitRate,
-        /** Mean confidence the desk printed for these sessions, in percent. */
         statedPct: stated === null ? null : round2(stated * 100),
-        /** hitPct − statedPct. Negative means the desk over-promises here. */
         calibPts: hitRate !== null && stated !== null ? round2(hitRate - stated * 100) : null,
-        /** Move captured on the calls it got right, in forecast percent. */
         ptsRight: round2(rightGap.reduce((s, v) => s + v, 0)),
-        /** Move it walked into on the calls it got wrong. */
         ptsWrong: round2(wrongGap.reduce((s, v) => s + v, 0)),
         avgGapRight: avgRight,
         avgGapWrong: avgWrong,
-        /** Did being right actually pay? Positive = the right calls moved more. */
         spreadPct: avgRight !== null && avgWrong !== null ? round3(avgRight - avgWrong) : null,
       };
     });
-    // Monotonicity is the real test of whether confidence means anything: if a
-    // higher band is not more accurate, the number is decoration.
-    const graded = confBands.filter((b) => b.hitPct !== null);
-    const monotone = graded.length >= 3
-      ? graded.every((b, i) => i === 0 || b.hitPct! <= graded[i - 1]!.hitPct! + 2)
+    const gradedBands = confBands.filter((b) => b.hitPct !== null && b.n >= 12);
+    const monotone = gradedBands.length >= 3
+      ? gradedBands.every((b, i) => i === 0 || b.hitPct! <= gradedBands[i - 1]!.hitPct! + 3)
       : null;
-    const topBand = graded[0] ?? null;
+    const meanAbsCalib = gradedBands.length
+      ? round2(gradedBands.reduce((s, b) => s + Math.abs(b.calibPts ?? 0) * b.n, 0) / gradedBands.reduce((s, b) => s + b.n, 0))
+      : null;
     const confCalibration = {
       bands: confBands,
       monotone,
-      /** What a reader should do with the whole table. */
+      /** n-weighted mean |hit − stated|, in points. */
+      meanAbsCalibPts: meanAbsCalib,
       verdict: monotone === null
         ? "TOO FEW BANDS TO JUDGE — PRINTED, NOT HIDDEN"
         : monotone
-          ? "HIGHER CONFIDENCE BANDS ARE MORE ACCURATE — THE NUMBER CARRIES INFORMATION"
-          : "CONFIDENCE DOES NOT ORDER ACCURACY — TREAT IT AS A DISPLAY NUMBER, NOT A PROBABILITY",
-      topBandKey: topBand?.key ?? null,
+          ? `HIGHER STATED PROBABILITIES COME TRUE MORE OFTEN — MEAN MISS ${meanAbsCalib ?? "—"} PTS`
+          : "STATED PROBABILITY DOES NOT ORDER THE HIT RATE ON THIS SAMPLE — READ IT AS A RANKING, NOT A PROMISE",
+      topBandKey: gradedBands[0]?.key ?? null,
       minN: 12,
     };
 
-    // ---- regime split, with the measured spread behind each multiplier ----
+    // ---- regime split -------------------------------------------------------
     const regimeSplit = (["CALM", "NORMAL", "STRESS"] as Regime[]).map((rg) => {
       const inR = oos.filter((r) => r.regime === rg && r.verdict !== "FLAT");
       const s = headline(inR);
@@ -647,9 +640,8 @@ rows.push({
       return {
         regime: rg,
         band,
-        bandSlope: gapBandByKey(band).slope,
         bandResidSd: gapBandByKey(band).residSd,
-        measured: REGIME_MEASURED[rg],
+        sessions: oos.filter((r) => r.regime === rg).length,
         calls: inR.length,
         n: s.dirN,
         hitPct: s.dirSignPct,
@@ -662,30 +654,11 @@ rows.push({
       };
     });
 
-    // ---- operating curve: the publish gate is a CHOICE, so publish the curve
-    // rather than one hidden number. Precision (not sign agreement) is the
-    // column that compares fairly across thresholds, because a looser gate
-    // picks sessions that were going to be up more often anyway.
-    const gateSweep = [0.15, 0.20, 0.22, 0.25, 0.28, 0.30, 0.35, 0.40, 0.50].map((g) => {
-      const rs = oos.map((r) => {
-        const eg = r.egap;
-        const gate = r.conflict ? g * 1.5 : g;
-        const v: Verdict = eg === null ? "NO_DATA" : Math.abs(eg) >= gate ? (eg > 0 ? "GREEN" : "RED") : "FLAT";
-        return { ...r, verdict: v };
-      });
-      return { egapMin: g, legacy: false, ...headline(rs) };
+    // ---- operating curve: the publish gate is a CHOICE --------------------
+    const gateSweep = [0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50].map((g) => {
+      const rs = oos.map((r) => ({ ...r, verdict: callAt(r.egap, g) }));
+      return { egapMin: g, ...headline(rs) };
     });
-    // The gate this desk used to run, struck on the SAME rows so the two are
-    // directly comparable. Kept in the payload because "what changed and by how
-    // much" is the first question anyone should ask of a new gate.
-    const legacyMult: Record<Regime, number> = { CALM: 1.25, NORMAL: 1.0, STRESS: 0.85 };
-    const legacy = headline(oos.map((r) => {
-      const e = r.edge;
-      const thr = 0.30 * (r.regime ? legacyMult[r.regime] : 1);
-      const eff = r.conflict ? thr * 1.5 : thr;
-      const v: Verdict = e === null ? "NO_DATA" : e >= eff ? "GREEN" : e <= -eff ? "RED" : "FLAT";
-      return { ...r, verdict: v };
-    }));
 
     const confRows = oos.filter((r) => r.conflict && r.verdict !== "FLAT");
     const cleanRows = oos.filter((r) => !r.conflict && r.verdict !== "FLAT");
@@ -696,9 +669,11 @@ rows.push({
       redMiss: oos.filter((r) => r.verdict === "RED" && (r.gapOutcome === "MISS" || r.gapOutcome === "FLAT_MISS")).length,
     };
 
-    const liveAll = headline(rows);
-const gapGraded = rows.filter((r) => r.gapOutcome !== "NO_DATA");
+    const liveAll = scoreBlock(rows);
+    const gapGraded = rows.filter((r) => r.gapOutcome !== "NO_DATA");
     const vixLast = vix?.bars.length ? vix.bars[vix.bars.length - 1] : null;
+    const oosBlock = { folds: foldInfo.length, ...scoreBlock(oos) };
+    const legacyBlock = scoreBlock(oosLegacy);
 
     const body = {
       days: rows.length,
@@ -715,39 +690,25 @@ const gapGraded = rows.filter((r) => r.gapOutcome !== "NO_DATA");
       gapHitPct: gapGraded.length
         ? round2((gapGraded.filter((r) => r.gapOutcome === "HIT" || r.gapOutcome === "FLAT_HIT").length / gapGraded.length) * 100)
         : 0,
+      oosFrom: oos.length ? oos[0]!.date : null,
 
       // THE HEADLINE — out-of-sample, like-for-like.
-      oos: {
-        folds: foldInfo.length,
-        ...headline(oos),
-        brier: brier(oos, oosProbs),
-        rmseModel: round3(rmseModel),
-        rmseBase: round3(rmseBase),
-        rmseGainPct: rmseBase ? round2(((rmseBase - rmseModel) / rmseBase) * 100) : null,
+      oos: oosBlock,
+      // The engine this one replaced, on the SAME out-of-sample sessions.
+      legacy: {
+        ...legacyBlock,
+        gate: LEGACY_GATE,
+        note: "THE PREVIOUS ENGINE: FIFTEEN LEGS EACH READ AGAINST ITS OWN PREVIOUS CLOSE, DEADBANDED TANH VOTES, WEIGHT-AVERAGED, PUBLISHED AT |FORECAST| ≥ 0.25%. RUN ON ITS SHIPPED CONSTANTS — WHICH WERE FITTED ON PART OF THIS WINDOW, SO THE COMPARISON FLATTERS IT.",
       },
-
-      // The same engine scored in-sample. Published so the gap between the two
-      // is visible rather than implied.
+      // The same engine scored in-sample. Published so the gap is visible.
       inSample: liveAll,
-
-      slope: liveAll.slope,
-      corr: liveAll.corr,
-      edgeToGapBps: liveAll.slope === null ? null : Math.round(liveAll.slope * 100),
-      slopeByFold: {
-        min: globalSlopes.length ? round3(Math.min(...globalSlopes)) : null,
-        median: drift.globalSlopeMed,
-        max: globalSlopes.length ? round3(Math.max(...globalSlopes)) : null,
-        published: GAP_B,
-        note: "THE SHIPPED SLOPE IS THE PER-BAND FOLD MEDIAN, NOT THE GLOBAL ONE AND NOT THE IN-SAMPLE FIT.",
-      },
       drift,
 
       weights: legEvidence,
       calibration,
-    confCalibration,
+      confCalibration,
       regimeSplit,
       gateSweep,
-      legacyGate: { edgeMin: 0.30, regimeMult: legacyMult, ...legacy },
       egapMin: EGAP_MIN,
       confusion,
       conflict: {
@@ -761,27 +722,24 @@ const gapGraded = rows.filter((r) => r.gapOutcome !== "NO_DATA");
       vixLast: vixLast && vixLast.close !== null ? round2(vixLast.close) : null,
       vixDate: vixLast?.date ?? null,
       legCount: PRE_OPEN_LEGS.length,
-      missingLegs: missing,
+      missingLegs: [] as string[],
       noHourlyLegs: noHourly,
-rows: oos.slice().reverse().slice(0, 400),
+      rows: oos.slice().reverse().slice(0, 400),
       graded: true,
       target: identity,
       _meta: {
         target: `${target.label} (${target.symbol}, ${target.venue}) — GAP = OPEN vs PRIOR CLOSE`,
-        engine: "SAME LEG SPECS + VOTE MATH + GATE + MAGNITUDE MODEL AS /api/opening",
+        engine: "SAME LEG READING (MOVE SINCE THE NIFTY CLOSE) + FORECAST + GATE + PROBABILITY AS /api/opening",
         model: MODEL_PROVENANCE,
         limits: [
           ...(target.calibrated ? [] : [
-            `THIS REBUILD MEASURED ${target.label}; EVERY PUBLISHED CONSTANT WAS FITTED ON NIFTY 50. THE BANDS ROW SHOWS THE SIZE OF THAT TRANSFER — A LARGE DRIFT MEANS THE LIVE MAGNITUDE IS WRONG FOR THIS INDEX`,
+            `THIS REBUILD MEASURED ${target.label}; EVERY PUBLISHED CONSTANT WAS FITTED ON NIFTY 50. THE DRIFT TABLE SHOWS THE SIZE OF THAT TRANSFER`,
           ]),
-          "HOURLY RECONSTRUCTION COSTS UP TO 60 MIN OF STALENESS ON THE 24H LEGS VS THE LIVE TICK",
+          "THE REBUILD READS SETTLED 1H BARS, SO A 24H LEG IS UP TO 60 MIN OLDER AT 09:00 THAN THE LIVE TICK THE DESK READS",
           "NO BREADTH LEG IN THIS MODEL — HISTORICAL 09:00 IST A/D IS NOT RECONSTRUCTABLE, AND THE LIVE PREDICTION EXCLUDES IT TOO",
           "DAY RETURN IS REPORTED AS A SECONDARY COLUMN, NEVER AS THE PREDICTION TARGET",
-          "738 SESSIONS IS STILL SHORT FOR A 15-PARAMETER FIT — WEIGHTS ARE SHRUNK 30% TOWARD THE HAND PRIOR FOR THAT REASON",
-          "THE PUBLISH GATE IS APPLIED TO A FORECAST WHOSE BAND COEFFICIENTS WERE FITTED ON THE WHOLE HISTORY, SO THE LIVE GATE IS MARGINALLY OPTIMISTIC; THE BIAS IS FOUR NUMBERS ON 738 POINTS AND IS NOT ADJUSTED FOR",
-          "INTRADAY PATH / MOMENTUM FEATURES WERE TESTED AND REJECTED — THE 09:00 LEVEL ALREADY CONTAINS THEM",
-          "CROSS-FACTOR DISAGREEMENT PREDICTS THE RESIDUAL ONLY WEAKLY (r=0.17) SO IT HAIRCUTS CONFIDENCE AND NEVER MOVES THE FORECAST",
-...(noHourly.length ? [`NO HOURLY HISTORY FOR ${noHourly.join(", ")} — THESE FELL BACK TO THE PRIOR DAILY CLOSE AND ARE UNDERSTATED`] : []),
+          "YAHOO SERVES ~730 DAYS OF 1H HISTORY, WHICH CAPS THE SAMPLE; THE FIRST YEAR IS WARM-UP AND IS NOT SCORED",
+          ...(noHourly.length ? [`NO 1H HISTORY FOR ${noHourly.join(", ")} — THESE LEGS ARE MISSING FROM EVERY REBUILT SESSION AND THEIR PULL IS IN THE FORECAST'S σ INSTEAD`] : []),
         ],
       },
     };
@@ -791,6 +749,8 @@ rows: oos.slice().reverse().slice(0, 400),
     return NextResponse.json({ error: e instanceof Error ? e.message : "history failed" }, { status: 502 });
   }
 }
+
+const isHitOutcome = (o: Outcome) => o === "HIT" || o === "FLAT_HIT";
 
 /**
  * A rebuild is deterministic for a given index and window, and it costs 1-3s of

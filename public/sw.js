@@ -92,7 +92,7 @@ self.addEventListener("periodicsync", (event) => {
         const gap = typeof op.expectedGapPct === "number" && isFinite(op.expectedGapPct) ? (op.expectedGapPct >= 0 ? "+" : "") + op.expectedGapPct.toFixed(2) + "%" : "—";
         const conf = typeof op.confidence === "number" && isFinite(op.confidence) ? Math.round(op.confidence * 100) + "%" : "—";
         return self.registration.showNotification("OPENING CALL: " + call, {
-          body: "EDGE " + edge + " · EXP GAP " + gap + " · CONF " + conf + " · MODULE 109",
+          body: "SCORE " + edge + " · EXP GAP " + gap + " · CONF " + conf + " · MODULE 109",
           tag: "openping-daily",
           renotify: true,
         });

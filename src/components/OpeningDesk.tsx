@@ -8,7 +8,7 @@
 // that lets you move around the whole desk, one DECISION HERO that answers the
 // question, and then numbered sections, each with an instrument built for its
 // own job — a gap gauge, a deduction stepper, a leg table, a factor chart, a
-// deadband axis per tape card, breadth heat cells, a confirmation timeline and
+// ±1σ pull axis per tape card, breadth heat cells, a confirmation timeline and
 // a position spec sheet.
 //
 // ONE COMPOSITION FOR BOTH SURFACES. `DeskLive` is the whole desk; the
@@ -30,7 +30,7 @@ import {
 import type { ReactNode, RefObject } from "react";
 import { HoverTip, useHoverIndex } from "./charts";
 import {
-  COVERAGE_MIN, DEFAULT_TARGET_KEY, EGAP_MIN, FLAT_BAND_PCT, LEG_BY_KEY,
+  COVERAGE_MIN, DEFAULT_TARGET_KEY, EGAP_MIN, FLAT_BAND_PCT, GAP_INTERCEPT, INPUT_CLIP, LEG_BY_KEY,
   MARKET_GROUP_NOTE, OPENING_TARGETS, PRE_OPEN_LEGS, breadthKeyForTarget, gapBand,
 } from "@/lib/opening";
 import type { LegGroup, LegVote, Score, Verdict } from "@/lib/opening";
@@ -57,15 +57,16 @@ export interface ForecastWire {
   expectedGapPct: number | null; expectedGapPts: number | null;
   probUp: number | null; probDirectional: number | null;
   band: string; bandLabel: string;
-  slopePctPerEdge: number; interceptPct: number; residualSdPct: number; gate: number;
+  interceptPct: number; residualSdPct: number; sigmaPct: number; gate: number;
   calibrated?: boolean;
   note: string;
 }
 export interface ModelWire {
   sample: string; sessions: number; method: string; validation: string;
-  slopeRange: [number, number, number];
-  oosSignAgreement: number; oosBenchmark: number; oosPrecision: number; oosSpreadPct: number;
+  oosCorr: number; oosCalls: number;
+  oosSessions: number; oosSignAgreement: number; oosDirN: number; oosBenchmark: number; oosPrecision: number; oosSpreadPct: number;
   oosBrier: number; oosRmseGainPct: number;
+  previous: { corr: number; rmseGainPct: number; brier: number; calls: number; signAgreement: number };
   ensembleNote: string;
 }
 export interface IndexWire {
@@ -106,7 +107,8 @@ export interface OpeningSnap {
   predict?: OpeningScore;
   forecast?: ForecastWire;
   model?: ModelWire;
-  regimeMeasured?: Record<string, { deltaPts: number; spreadPct: number; n: number }>;
+  /** Which Nifty close the legs are measured from, and whether the call is frozen at 09:00. */
+  reference?: { niftyCloseDate: string | null; niftyCloseIST: string; frozen: boolean; decisionIST: string };
   confirm?: ConfirmWire | null;
   intraday?: Array<{ time: string; open: number; high: number; low: number; close: number }>;
   caveats?: string[];
@@ -126,15 +128,20 @@ export interface BoardWire {
   rows: BoardRow[];
 }
 
-// scorecard wire shapes — unchanged, kept so /api/opening/history consumers type
+// scorecard wire shapes — what /api/opening/history returns
 export interface CalibBucketWire {
   key: string; label: string; n: number; dirN: number;
-  gapHitPct: number | null; avgGapPct: number | null; dirSignPct: number | null; avgDayPct?: number | null;
+  /** Share of the bucket's sessions that actually gapped up, beside the mean P(up) the desk stated. */
+  upPct: number | null; statedUpPct: number | null;
+  gapHitPct: number | null; avgGapPct: number | null; dirSignPct: number | null;
 }
 export interface LegEvidenceWire {
   key: string; short: string; group: string; symbol: string; n: number;
   r: number | null; signAgree: number | null;
-  weight: number; priorWeight: number; fittedWeight: number;
+  /** Economic sign the fit is held to; beta shipped, and beta refitted on this sample. */
+  sign: number; beta: number; betaRefit: number | null;
+  /** Share of the forecast's spread this leg carries (|β|·sd, normalised). */
+  weight: number;
   how: Record<string, number>; note: string;
 }
 export interface HeadlineWire {
@@ -145,7 +152,7 @@ export interface HeadlineWire {
   flatCalls: number; flatHitPct: number | null; slope: number | null; corr: number | null;
   brier: number | null;
   rmseModel: number | null; rmseBase: number | null; rmseGainPct: number | null;
-  folds: number;
+  folds?: number;
 }
 export interface HistoryWire {
   /** FALSE when the desk publishes no verdict for this index — nothing to grade. */
@@ -165,27 +172,31 @@ export interface HistoryWire {
   /** TRUE when the newest bar is a session still in progress. */
   live: boolean;
   upGaps: number; dnGaps: number; flatGaps: number; gapHitPct: number;
+  /** First session scored out of sample. */
+  oosFrom: string | null;
   oos: HeadlineWire;
+  /** The engine this one replaced, run on its shipped constants over the same out-of-sample sessions. */
+  legacy: HeadlineWire & { gate: number; note: string };
   inSample: HeadlineWire;
-  slopeByFold: { min: number | null; median: number | null; max: number | null; published: number; note: string };
-  interceptByFold: { min: number | null; median: number | null; max: number | null; published: number };
   drift: {
     stale: boolean | null;
-    globalSlopeMed: number | null;
-    globalResidSdMed: number | null;
     note: string;
-    bands: Array<{
-      key: string; label: string; folds: number;
-      slopeShipped: number; slopeMeasured: number | null;
-      slopeRange: [number | null, number | null]; slopeDriftPct: number | null;
-      interceptShipped: number; interceptMeasured: number | null;
-      residSdShipped: number; residSdMeasured: number | null;
+    coefs: Array<{
+      key: string; short: string;
+      shipped: number; measured: number | null;
+      range: [number | null, number | null]; refit: number | null;
     }>;
+    interceptShipped: number; interceptMeasured: number | null;
+    bands: Array<{
+      key: string; label: string; n: number;
+      residSdShipped: number; residSdMeasured: number | null; driftPct: number | null;
+    }>;
+    /** RMS gap between the shipped and refitted forecasts, as a % of the gap's own spread. */
+    forecastDriftPct: number | null;
   };
   weights: LegEvidenceWire[];
   egapMin: number;
-  gateSweep: Array<HeadlineWire & { egapMin: number; legacy: boolean }>;
-  legacyGate: HeadlineWire & { edgeMin: number; regimeMult: Record<string, number> };
+  gateSweep: Array<HeadlineWire & { egapMin: number }>;
   calibration: CalibBucketWire[];
   /**
    * Grading the desk's own published confidence number, out-of-sample. Edge
@@ -205,25 +216,25 @@ export interface HistoryWire {
     }>;
     /** Do higher bands actually measure more accurate? null = too few to judge. */
     monotone: boolean | null;
+    meanAbsCalibPts: number | null;
     verdict: string;
     topBandKey: string | null;
     minN: number;
   };
   regimeSplit: Array<{
-    regime: string; band: string; bandSlope: number; bandResidSd: number;
-    calls: number; n: number;
+    regime: string; band: string; bandResidSd: number;
+    sessions: number; calls: number; n: number;
     hitPct: number | null; basePct: number | null; deltaPts: number | null;
     precisionPct: number | null;
     spreadPct: number | null; greenMean: number | null; redMean: number | null;
-    measured: { deltaPts: number; spreadPct: number; n: number };
   }>;
   confusion: { greenHit: number; greenMiss: number; redHit: number; redMiss: number };
   conflict: { n: number; directionalGraded: number; hitPct: number | null; cleanHitPct: number | null };
   vixLast: number | null; vixDate: string | null;
   legCount: number; missingLegs: string[]; noHourlyLegs: string[]; coverageAvg: number | null;
-  slope: number | null; corr: number | null; edgeToGapBps: number | null;
   rows: Array<{
-    date: string; edge: number | null; egap?: number | null; coverage: number; staleShare?: number; verdict: Verdict;
+    date: string; edge: number | null; egap?: number | null; probUp?: number | null; confidence?: number;
+    coverage: number; staleShare?: number; verdict: Verdict;
     regime: string | null; conflict: boolean;
     gapPct: number | null; dayPct: number | null;
     gapOutcome: string; dayOutcome: string;
@@ -527,7 +538,7 @@ export function Masthead({ snap, board, density, actions }: {
           </span>
           <span className="sub">
             {tapeCheck
-              ? `EDGE ${f3(p?.edge ?? null)} · 09:00 IST INDIAN SESSION`
+              ? `SCORE ${f3(p?.edge ?? null)} · 09:00 IST INDIAN SESSION`
               : `GAP ${f2(snap.forecast?.expectedGapPct ?? null, "%")} · ${fpts(snap.forecast?.expectedGapPts)}`}
           </span>
           {!small && row && (
@@ -654,8 +665,8 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
     <div className="pre-meters">
       <Meter
         label="Confidence" value={p?.confidence ?? null} display={fpct((p?.confidence ?? 0) * 100)}
-        tone={(p?.confidence ?? 0) >= 0.5 ? "ok" : (p?.confidence ?? 0) < 0.25 ? "bad" : undefined}
-        foot="SCALE-FREE: HOW FAR PAST THE GATE"
+        tone={(p?.confidence ?? 0) >= 0.75 ? "ok" : (p?.confidence ?? 0) < 0.6 ? "bad" : undefined}
+        foot="P(THIS VERDICT IS GRADED A HIT)"
       />
       <Meter
         label="Coverage" value={p?.coverage ?? null} display={fpct((p?.coverage ?? 0) * 100)}
@@ -669,16 +680,14 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
         tone={(p?.staleShare ?? 0) > 0.34 ? "bad" : "ok"}
         foot={`${fpct((p?.staleShare ?? 0) * 100)} OF REPORTING WEIGHT STALE`}
       />
-      {/* Deliberately shows the MEASURED dispersion in edge units, not a
-          derived "agreement" score: the engine haircuts confidence by up to
-          45% on this and never lets it move the forecast, so a meter reading
-          "27% agreement" would overstate a warning the engine only mildly
-          applies. The bar fills with disagreement. */}
+      {/* The MEASURED dispersion of the factor scores. Display only: the
+          forecast already nets the factors against each other, so it moves
+          neither the forecast nor the probability. The bar fills with it. */}
       <Meter
         label="Factor spread" value={disagreement === null ? null : Math.min(1, disagreement / 0.45)}
-        display={disagreement === null ? "—" : `${f3(disagreement)} EDGE`}
-        tone={disagreement === null ? "bad" : disagreement <= 0.2 ? "ok" : disagreement > 0.34 ? "bad" : undefined}
-        foot="HAIRCUTS CONFIDENCE BY UP TO 45% · NEVER MOVES THE FORECAST"
+        display={disagreement === null ? "—" : `${f3(disagreement)} SCORE`}
+        tone={disagreement === null ? undefined : disagreement <= 0.2 ? "ok" : disagreement > 0.34 ? "bad" : undefined}
+        foot="HOW SPLIT THE FACTORS ARE · DISPLAY ONLY"
       />
     </div>
   );
@@ -693,7 +702,7 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
           </div>
           <div className={`pre-verdict${small ? " sm" : ""}`}>○ NO CALL FOR {m?.label ?? "THIS MARKET"}</div>
           <p className="pre-verdict-sub">
-            The edge below is the 09:00 IST Indian-session overnight read. It describes the NIFTY 50 open, not{" "}
+            The score below is the 09:00 IST Indian-session overnight read. It describes the NIFTY 50 open, not{" "}
             {m?.label}&apos;s. No gap, no probability and no points are published for {m?.label} because the fit,
             the gate and the leg windows are the Indian desk&apos;s
             {m?.legOverlap ? `, and ${m.label} is also the \`${m.legOverlap}\` leg inside them` : ""}.
@@ -716,14 +725,14 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
   return (
     <div className="pre-hero">
       {/* The live call in the SAME six columns the accuracy scorecard's session
-          log prints — DATE · EDGE · FORECAST · COV · CALL · REGIME. Without it
+          log prints — DATE · SCORE · FORECAST · COV · CALL · REGIME. Without it
           the two surfaces cannot be read against each other: the log says
           "-0.580 / -0.45% / GAP DOWN" for a past day, and the hero had no way
           to show the same shape for the next session. */}
       <div className="pre-callline" aria-label="The published call for the target session">
         <span className="pre-cl-k">SESSION</span>
         <span className="pre-cl-v">{snap.sessionDateLabel ?? "—"}</span>
-        <span className="pre-cl-k">EDGE</span>
+        <span className="pre-cl-k">SCORE</span>
         <span className={`pre-cl-v ${toneClass(p?.edge ?? null)}`}>
           {p?.edge === null || p?.edge === undefined ? "—" : `${(p.edge > 0 ? "+" : "")}${f3(p.edge)}`}
         </span>
@@ -738,7 +747,7 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
         <span className="pre-cl-k">REGIME</span>
         <span className="pre-cl-v">{p?.regime ?? "—"}</span>
         <span className="pre-cl-note">
-          SAME ROW SHAPE AS THE SCORECARD SESSION LOG — ADD DATE · EDGE · OUTCOME TO IT AFTER THE BELL
+          SCORE = 2·P(UP) − 1 · MEASURED FROM THE {snap.reference?.niftyCloseDate ?? "—"} {snap.reference?.niftyCloseIST ?? "15:30"} IST NIFTY CLOSE{snap.reference?.frozen ? " · FROZEN AT 09:00 IST" : ""} · SAME ROW SHAPE AS THE SCORECARD SESSION LOG
         </span>
       </div>
       {/* What the number is worth. The forecast above is only meaningful next to
@@ -751,17 +760,19 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
           benchmark, never the raw hit rate. */}
       <div className="pre-callscore" aria-label="Model track record, out of sample">
         <span className="pre-cl-k">TRACK RECORD</span>
-        <span className="pre-cl-s-sub">{snap.model?.sessions ?? "—"} SESSIONS · OUT-OF-SAMPLE</span>
+        <span className="pre-cl-s-sub">{snap.model?.oosSessions ?? "—"} SESSIONS SCORED OUT-OF-SAMPLE</span>
         <span className="pre-cl-k">SIGN</span>
         <span className="pre-cl-v pos">{fpct(snap.model?.oosSignAgreement ?? null, "%")}</span>
         <span className="pre-cl-k">PRECISION ON PUBLISHED CALLS</span>
         <span className="pre-cl-v pos">{fpct(snap.model?.oosPrecision ?? null, "%")}</span>
         <span className="pre-cl-k">vs ALWAYS-CALL</span>
         <span className="pre-cl-v">{fpct(snap.model?.oosBenchmark ?? null, "%")}</span>
-        <span className="pre-cl-k">RMSE GAIN</span>
-        <span className="pre-cl-v">{fpct(snap.model?.oosRmseGainPct ?? null, "%")}</span>
+        <span className="pre-cl-k">FORECAST r</span>
+        <span className="pre-cl-v pos">{snap.model?.oosCorr?.toFixed(2) ?? "—"}</span>
+        <span className="pre-cl-k">PREVIOUS ENGINE</span>
+        <span className="pre-cl-v">{snap.model?.previous ? `r ${snap.model.previous.corr.toFixed(2)} · ${snap.model.previous.calls} CALLS` : "—"}</span>
         <span className="pre-cl-note">
-          DIRECTIONAL FIGURES, NOT A HIT RATE — MOST SESSIONS OPEN FLAT, SO THE WHOLE-SAMPLE HIT RATE IS NEAR-MEANINGLESS · SAMPLE {snap.model?.sample ?? "—"}
+          SIGN = HIT RATE ON THE {snap.model?.oosDirN ?? "—"} OF {snap.model?.oosCalls ?? "—"} PUBLISHED CALLS WHOSE OPEN WAS NOT FLAT, NOT ALL SESSIONS — MOST SESSIONS OPEN FLAT, SO THE WHOLE-SAMPLE HIT RATE IS NEAR-MEANINGLESS · SAMPLE {snap.model?.sample ?? "—"}
         </span>
       </div>
       <div className="pre-hero-l">
@@ -769,7 +780,7 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
           <span>{snap.target ?? "—"}</span>
           <span>·</span>
           <span>DECISION STRIKE {snap.decisionMinuteIST ?? "09:00"} IST</span>
-          {p?.conflict && <span className="badge bad">⚠ LEGS CONFLICT · GATE ×1.5</span>}
+          {p?.conflict && <span className="badge bad">⚠ US FUTURES vs ASIA</span>}
         </div>
 
         {/* Verdict and size read as ONE answer, side by side. Putting the
@@ -797,7 +808,7 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
             <span className="pre-figure-m">
               {fpts(f?.expectedGapPts ?? null)}
               {" · "}P(UP) {fpct((f?.probUp ?? 0) * 100)}
-              {" · "}P(DIR) {fpct((f?.probDirectional ?? 0) * 100)}
+              {" · "}SCORE {p?.edge === null || p?.edge === undefined ? "—" : `${p.edge > 0 ? "+" : ""}${f3(p.edge)}`}
             </span>
           </div>
         </div>
@@ -812,9 +823,9 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
         <p className="pre-verdict-sub">{act.body}</p>
 
         <p className="pre-foot">
-          {f?.band} BAND: {f?.interceptPct.toFixed(2)}% + {f?.slopePctPerEdge.toFixed(2)} × EDGE ={" "}
-          {hasForecast ? `${f!.expectedGapPct!.toFixed(2)}%` : "—"} · RESIDUAL σ{" "}
-          {f?.residualSdPct.toFixed(2)}% · PUBLISH GATE ±{f?.gate?.toFixed(2) ?? "0.25"}% ·{" "}
+          GAP = {f?.interceptPct.toFixed(2) ?? "—"}% + Σ β × MOVE SINCE THE NIFTY CLOSE ={" "}
+          {hasForecast ? `${f!.expectedGapPct!.toFixed(2)}%` : "—"} · σ {f?.sigmaPct?.toFixed(2) ?? "—"}% ({f?.band} BAND{" "}
+          {f?.residualSdPct.toFixed(2)}%) · PUBLISH GATE ±{f?.gate?.toFixed(2) ?? EGAP_MIN.toFixed(2)}% ·{" "}
           {m?.calibrated ? "FITTED HERE" : "NIFTY 50 FIT, TRANSFERRED"}
         </p>
 
@@ -835,11 +846,11 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
               {m.calibrated ? "BAND FITTED HERE" : "BAND TRANSFERRED"}
             </span>
           )}
-          <span className="badge">σ {f?.residualSdPct.toFixed(2) ?? "—"}%</span>
-          <span className="badge">GATE ±{f?.gate?.toFixed(2) ?? "0.25"}%</span>
+          <span className="badge">σ {f?.sigmaPct?.toFixed(2) ?? "—"}%</span>
+          <span className="badge">GATE ±{f?.gate?.toFixed(2) ?? EGAP_MIN.toFixed(2)}%</span>
         </div>
         <p className="pre-foot">
-          THE GATE IS THE ONLY REASON A FLAT VERDICT EXISTS. IT IS SET AT ~1.7× THE ±{FLAT_BAND_PCT}% BAND THE DESK
+          THE GATE IS THE ONLY REASON A FLAT VERDICT EXISTS. IT IS SET AT 2× THE ±{FLAT_BAND_PCT}% BAND THE DESK
           CALLS NO-EDGE: PUBLISH ONLY WHEN A GAP IS EXPECTED TO BE BIG ENOUGH TO PAY FOR ITS OWN COSTS.
         </p>
       </div>
@@ -921,12 +932,10 @@ export function DeductionSteps({ snap }: { snap: OpeningSnap }) {
   const noTape = legs.filter((l) => l.vote === null).length;
   const shut = legs.filter((l) => l.priorOnly).length;
   const stale = legs.filter((l) => l.stale).length;
-  const silent = legs.filter((l) => l.vote === 0).length;
   const sat = legs.filter((l) => l.saturated).length;
   const tails = legs.filter((l) => l.tail).length;
   const cov = p?.coverage ?? 0;
   const covOK = cov >= COVERAGE_MIN;
-  const edge = p?.edge ?? null;
   const egap = p?.expectedGapPct ?? null;
   const gate = p?.gate ?? EGAP_MIN;
   const mag = egap === null ? null : Math.abs(egap);
@@ -938,7 +947,7 @@ export function DeductionSteps({ snap }: { snap: OpeningSnap }) {
     [p?.groups]
   );
   const top = useMemo(
-    () => [...groups].sort((a, b) => Math.abs(b.e!.edge!) - Math.abs(a.e!.edge!)).slice(0, 2),
+    () => [...groups].sort((a, b) => Math.abs(b.e!.contribution) - Math.abs(a.e!.contribution)).slice(0, 2),
     [groups]
   );
 
@@ -947,34 +956,37 @@ export function DeductionSteps({ snap }: { snap: OpeningSnap }) {
       <div className="pre-steps">
         <Step
           n={1} title="Read the tape" state={noTape ? "NOTE" : "PASS"}
-          formula={`${reporting.length}/${legs.length} LEGS REPORTED · ${shut} AT THE LAST COMPLETED CLOSE (MARKET SHUT) · ${stale} STALE${noTape ? ` · ${noTape} NO TAPE` : ""}`}
-          why="Each leg is read only inside its own market's hours. A missing leg is NOT a flat leg — it lowers coverage instead of manufacturing conviction."
+          formula={`${reporting.length}/${legs.length} LEGS REPORTED · FROM THE ${snap.reference?.niftyCloseDate ?? "—"} 15:30 IST NIFTY CLOSE · ${shut} NOT TRADED SINCE (A REAL 0) · ${stale} STALE${noTape ? ` · ${noTape} NO TAPE` : ""}`}
+          why="Every leg is measured on one clock: its move since Nifty's own close, because anything earlier Nifty has already priced. A missing leg is NOT a flat leg — it lowers coverage and widens the forecast's σ instead of manufacturing conviction."
         />
         <Step
-          n={2} title="Deadband" state={silent > legs.length * 0.6 ? "NOTE" : "PASS"}
-          formula={`${silent} LEG${silent === 1 ? "" : "S"} INSIDE THEIR DEADBAND → VOTE 0 · ${sat} SATURATED AT SCALE${tails ? ` · ${tails} REJECTED AS OUTLIER` : ""}`}
-          why="A move too small to be information votes zero. A move too large to be news is rejected outright. Only what survives both is weighted."
+          n={2} title="Cap the outliers" state="PASS"
+          formula={`${sat} LEG${sat === 1 ? "" : "S"} CAPPED AT ±${INPUT_CLIP}%${tails ? ` · ${tails} REJECTED PAST ITS PLAUSIBILITY BAND` : ""}`}
+          why="A crash-day print carries the sign of the open but not its size, so every move is capped at ±3% before it is weighted. A move too large to be news is rejected as a feed error."
         />
         <Step
-          n={3} title="Weight + coverage" state={covOK ? "PASS" : "FAIL"}
+          n={3} title="Coverage" state={covOK ? "PASS" : "FAIL"}
           formula={`COVERAGE ${fpct(cov * 100)} vs FLOOR ${fpct(COVERAGE_MIN * 100)} · ${fpct((p?.staleShare ?? 0) * 100)} OF REPORTING WEIGHT STALE`}
-          why="Weights are ridge-fitted against the realised gap and shrunk 30% toward the hand prior, so a thin sample cannot swing what the desk publishes. Below the floor it refuses to call a direction at all."
+          why="Coverage is the share of the engine's fitted weight that reported. Below the floor it refuses to call a direction at all."
         />
         <Step
-          n={4} title="Weighted edge" state={edge === null ? "FAIL" : "PASS"}
-          formula={edge === null
-            ? "NO EDGE — NO LEG REPORTED WEIGHT"
-            : `Σ(WEIGHT × VOTE) ÷ Σ(WEIGHT) = ${f3(edge)} · FACTOR SPREAD ${f3(p?.disagreement ?? null)}${p?.conflict ? " · ⚠ LEGS CONFLICT" : ""}`}
-          why="The edge is the weighted average of the leg votes in [-1,+1]. Six of the fifteen legs are one US-equity bet seen six times, so the averaging divides that duplication out and the fit is what remains."
-        />
-        <Step
-          n={5} title="Size the gap" state={egap === null ? "FAIL" : tapeCheck ? "NOTE" : "PASS"}
+          n={4} title="Size the gap" state={egap === null ? "FAIL" : tapeCheck ? "NOTE" : "PASS"}
           formula={egap === null
-            ? "NO FORECAST — NO EDGE TO MAP THROUGH A BAND"
-            : `${tapeCheck ? "INDIAN OPEN — " : ""}${band.label} (${band.key}): ${band.intercept.toFixed(2)}% + ${band.slope.toFixed(2)} × ${f3(edge)} = ${f2(egap, "%")}`}
+            ? "NO FORECAST — NO LEG REPORTED"
+            : `${tapeCheck ? "INDIAN OPEN — " : ""}${f2(GAP_INTERCEPT, "%")} + Σ β × MOVE = ${f2(egap, "%")}${p?.conflict ? " · ⚠ US FUTURES vs ASIA" : ""}`}
           why={tapeCheck
             ? "This percent is the gap expected at the Indian open. It is not converted into this market's points anywhere on this desk, because doing so would be a number in an unmeasured unit."
-            : "A colour without a size is not a forecast. The slope and intercept are the walk-forward fold medians for the India-vol regime, not the in-sample fit."}
+            : "Each leg's capped move times its fitted β, summed. The betas come from a sign-constrained ridge fit against the realised gap: a leg may be shrunk to zero, never flipped."}
+        />
+        <Step
+          n={5} title="Put a probability on it"
+          state={p?.probUp === null || p?.probUp === undefined ? "FAIL" : tapeCheck ? "NOTE" : "PASS"}
+          formula={p?.probUp === null || p?.probUp === undefined
+            ? "NO PROBABILITY — NO FORECAST"
+            : `P(UP) = Φ(${f2(egap, "%")} ÷ σ ${p?.sigmaPct?.toFixed(2) ?? band.residSd.toFixed(2)}%) = ${fpct(p.probUp * 100)} → SCORE ${f3(p?.edge ?? null)}`}
+          why={tapeCheck
+            ? "A probability is the number most likely to be misread as a call on the wrong market, so it is used here only to describe the Indian open."
+            : `σ is the forecast's OUT-OF-SAMPLE error in this India-VIX regime (${band.label}: ${band.residSd.toFixed(2)}%), widened for any missing or stale leg. The score is 2·P(UP) − 1, so it means what it says: +0.40 is a 70% up-open.`}
         />
         <Step
           n={6} title="Test it against the gate" state={tapeCheck ? "NOTE" : called ? "PASS" : "FAIL"}
@@ -985,19 +997,18 @@ export function DeductionSteps({ snap }: { snap: OpeningSnap }) {
               : `|${mag.toFixed(2)}|% vs PUBLISH GATE ±${gate.toFixed(2)}% → ${mag >= gate ? "CLEARS" : "INSIDE"}`}
           why={tapeCheck
             ? "The gate is the Indian open's gate. Another venue's open needs its own decision minute, its own leg windows and its own measured band before a gate means anything."
-            : "The gate is the only reason a flat verdict exists: publish only when the expected gap is ~1.7× the size of a gap the desk calls no-edge."}
+            : "The gate is the only reason a flat verdict exists: publish only when the expected gap is 2× the size of a gap the desk calls no-edge. Walk-forward, this gate called 2.4× as many sessions as the previous engine's at the same ~94% hit rate."}
         />
         <Step
-          n={7} title="Put a probability on it"
-          state={p?.probUp === null || p?.probUp === undefined ? "FAIL" : tapeCheck ? "NOTE" : "PASS"}
-          formula={p?.probUp === null || p?.probUp === undefined
-            ? "NO PROBABILITY — NO FORECAST"
-            : tapeCheck
-              ? `NOT PUBLISHED FOR ${m?.label ?? "THIS MARKET"}. THE INDIAN OPEN'S READ WAS P(UP) ${fpct(p.probUp * 100)} · P(DIRECTIONAL) ${fpct((p?.probDirectional ?? 0) * 100)} · σ ${band.residSd.toFixed(2)}%.`
-              : `P(OPENS ABOVE PRIOR CLOSE) ${fpct(p.probUp * 100)} · P(GAP IS DIRECTIONAL) ${fpct((p?.probDirectional ?? 0) * 100)} · RESIDUAL σ ${band.residSd.toFixed(2)}%`}
+          n={7} title="State the odds of the verdict" state={tapeCheck ? "NOTE" : p?.verdict === "NO_DATA" ? "FAIL" : "PASS"}
+          formula={tapeCheck
+            ? `NOT PUBLISHED FOR ${m?.label ?? "THIS MARKET"}.`
+            : p?.verdict === "NO_DATA"
+              ? "NO VERDICT — NOTHING TO PUT ODDS ON"
+              : `P(${VERDICT_TEXT[p?.verdict ?? "NO_DATA"]} IS GRADED A HIT) = ${fpct((p?.confidence ?? 0) * 100)}`}
           why={tapeCheck
-            ? "A probability is the number most likely to be misread as a call on the wrong market, so it is withheld rather than relabelled."
-            : "The forecast is a point estimate plus this regime's residual. σ is what the model cannot explain — it is the honest size of the error, and the only thing worth sizing against."}
+            ? "Another venue's open needs its own measured model before a verdict on it means anything."
+            : "Confidence is the probability that the published verdict scores a hit under the same grading the scorecard uses — an up-call hits on an up or flat open, STAND ASIDE hits on a flat one. Its out-of-sample calibration is in the scorecard."}
         />
       </div>
 
@@ -1005,13 +1016,13 @@ export function DeductionSteps({ snap }: { snap: OpeningSnap }) {
         <span className="pre-card-h">Where the call came from</span>
         <p className="pre-card-b">
           {tapeCheck
-            ? `Steps 1–4 describe the overnight tape as it stands — that part is the same whatever market is selected. Steps 5–7 are the NIFTY 50 fit at the 09:00 IST Indian open${top.length ? `, which came from ${top.map((t) => `${t.g} (${f3(t.e!.edge)})`).join(" and ")}` : ""}. ${m?.label ?? "This market"} is shown on its own tape, not called.`
+            ? `Steps 1–3 describe the overnight tape as it stands — that part is the same whatever market is selected. Steps 4–7 are the NIFTY 50 fit at the 09:00 IST Indian open${top.length ? `, which came from ${top.map((t) => `${t.g} (${f2(t.e!.contribution, "%")})`).join(" and ")}` : ""}. ${m?.label ?? "This market"} is shown on its own tape, not called.`
             : called
-              ? `The call came from ${top.map((t) => `${t.g} (${f3(t.e!.edge)})`).join(" and ")} — weighted together they carry ${fpct((top[0]?.e?.weight ?? 0) + (top[1]?.e?.weight ?? 0))} edge units. The remaining ${legs.length - (top[0]?.e?.legs ?? 0) - (top[1]?.e?.legs ?? 0)} legs did not change the answer.`
+              ? `The call came from ${top.map((t) => `${t.g} (${f2(t.e!.contribution, "%")})`).join(" and ")} of the ${f2(egap, "%")} forecast. The remaining ${legs.length - (top[0]?.e?.legs ?? 0) - (top[1]?.e?.legs ?? 0)} legs added ${f2((egap ?? 0) - GAP_INTERCEPT - (top[0]?.e?.contribution ?? 0) - (top[1]?.e?.contribution ?? 0), "%")}.`
               : `No direction was published. Step ${covOK ? 6 : 3} is what stopped it — ${covOK ? `the forecast gap of ${egap === null ? "—" : `${egap.toFixed(2)}%`} sits inside the ±${gate.toFixed(2)}% gate.` : `coverage of ${fpct(cov * 100)} is below the ${fpct(COVERAGE_MIN * 100)} floor.`} That is the desk refusing to trade, which is a different statement from being wrong.`}
         </p>
         <p className="pre-foot">
-          Steps 1–7 are the published wire read unchanged. Nothing on this panel is re-derived, rounded or adjusted
+          Every step is the published wire read unchanged. Nothing on this panel is re-derived, rounded or adjusted
           for display — if a number here disagrees with the panel it came from, the wire is the truth.
         </p>
       </div>
@@ -1019,14 +1030,12 @@ export function DeductionSteps({ snap }: { snap: OpeningSnap }) {
   );
 }
 
-export const GROUP_ORDER: LegGroup[] = ["FUTURES", "ASIA", "US CASH", "FX", "MACRO", "VOL"];
+export const GROUP_ORDER: LegGroup[] = ["FUTURES", "ASIA", "FX", "MACRO"];
 export const GROUP_WHY: Record<LegGroup, string> = {
-  FUTURES: "OVERNIGHT REPRICING — 24H, LIVE AT THE BELL. WEAKEST FACTOR ALONE; EARNS ITS PLACE BY DENOISING THE OTHERS",
-  ASIA: "LIVE ASIAN SESSION LEAD — PRINTS BEFORE THE BELL. THE STRONGEST FACTOR ALONE",
-  "US CASH": "LAST COMPLETED US SESSION — CLOSED ~02:30 IST. HIGHEST-GAINING FACTOR ALONE",
-  FX: "RUPEE STRENGTH VS THE IMPORT-HEAVY INDEX — NEARLY UNCORRELATED WITH EVERYTHING ELSE",
-  MACRO: "OIL / GOLD / DOLLAR / YIELDS — THE INFLATION AND DOLLAR LEG",
-  VOL: "OVERSEAS RISK-PRICING — THE BEST SINGLE LEG BY SIGN AGREEMENT",
+  FUTURES: "US EQUITY FUTURES — THE WHOLE US SESSION THAT RAN WHILE INDIA WAS SHUT, LIVE AT THE BELL",
+  ASIA: "ASIAN CASH SESSIONS — THE MARKETS THAT OPEN BEFORE INDIA. ~40% OF THE FITTED WEIGHT",
+  FX: "THE RUPEE OVERNIGHT — FOREIGN FLOW BEFORE THE BELL. THE LARGEST SINGLE WEIGHT",
+  MACRO: "OIL AND GOLD — THE INFLATION AND DOLLAR READ",
 };
 
 // ---------------------------------------------------------------------------
@@ -1037,9 +1046,8 @@ function legState(l: OpeningLeg): { txt: string; cls: string } {
   if (l.tail) return { txt: "REJECTED", cls: "none" };
   if (l.chg === null) return { txt: "NO TAPE", cls: "none" };
   if (l.stale) return { txt: "STALE ×¼", cls: "stale" };
-  if (l.priorOnly) return { txt: "PRIOR CLOSE", cls: "prior" };
-  if (l.deadbanded) return { txt: "DEADBAND → 0", cls: "dead" };
-  if (l.saturated) return { txt: "SATURATED", cls: "sat" };
+  if (l.saturated) return { txt: `CAPPED ±${INPUT_CLIP}%`, cls: "sat" };
+  if (l.priorOnly) return { txt: "SHUT · NO MOVE", cls: "prior" };
   return { txt: "LIVE", cls: "live" };
 }
 
@@ -1077,12 +1085,12 @@ export function LegTable({ score, filter, setFilter, votingOnly, setVotingOnly, 
           className={`pill${votingOnly ? " active" : ""}`}
           onClick={() => setVotingOnly(!votingOnly)}
           aria-pressed={votingOnly}
-          title="Legs whose move cleared their deadband and therefore voted"
+          title="Legs that moved since the Nifty close and therefore pull the forecast"
         >
-          Voting only
+          Moving only
         </button>
         <span className="pre-rail-label" style={{ marginLeft: "auto" }}>
-          SHOWING {rows.length} OF {all.length} · APPLIED WEIGHT {wsum.toFixed(3)}
+          SHOWING {rows.length} OF {all.length} · APPLIED WEIGHT {wsum.toFixed(3)} · PULL {f2(rows.reduce((a, l) => a + l.contribution, 0), "%")}
         </span>
       </div>
 
@@ -1091,13 +1099,13 @@ export function LegTable({ score, filter, setFilter, votingOnly, setVotingOnly, 
           <thead>
             <tr>
               <th>Leg</th><th>Group</th><th>Symbol</th>
-              <th style={{ textAlign: "right" }}>Reading %</th>
-              <th style={{ textAlign: "right" }}>Vote</th>
-              <th style={{ textAlign: "right" }}>Vote axis</th>
+              <th style={{ textAlign: "right" }}>Since close %</th>
+              <th style={{ textAlign: "right" }}>β</th>
+              <th style={{ textAlign: "right" }}>Gap pull %</th>
+              <th style={{ textAlign: "right" }}>Pull axis</th>
               <th style={{ textAlign: "right" }}>Weight</th>
               <th style={{ textAlign: "right" }}>Applied</th>
-              <th style={{ textAlign: "right" }}>Contrib</th>
-              <th style={{ textAlign: "right" }}>Fitted r</th>
+              <th style={{ textAlign: "right" }}>Measured r</th>
               <th style={{ textAlign: "right" }}>State</th>
             </tr>
           </thead>
@@ -1116,11 +1124,11 @@ export function LegTable({ score, filter, setFilter, votingOnly, setVotingOnly, 
                     <td className="faint" style={{ fontSize: 11 }}>{l.group}</td>
                     <td className="faint" style={{ fontSize: 11 }}>{l.symbol}</td>
                     <td style={{ textAlign: "right" }} className={l.chg === null ? "" : toneClass(l.chg)}>{f2(l.chg)}</td>
-                    <td style={{ textAlign: "right" }} className={l.vote === null ? "faint" : toneClass(l.vote)}>{f3(l.vote)}</td>
-                    <td style={{ textAlign: "right" }}><span className="pre-bar-cell"><DivBar v={l.vote} title={`Vote ${f3(l.vote)} of a ±1.00 scale`} /></span></td>
+                    <td style={{ textAlign: "right" }} className="faint">{l.beta.toFixed(3)}</td>
+                    <td style={{ textAlign: "right" }} className={l.contribution === 0 ? "faint" : toneClass(l.contribution)}>{f3(l.contribution)}</td>
+                    <td style={{ textAlign: "right" }}><span className="pre-bar-cell"><DivBar v={l.vote} title={`Pull ${f3(l.contribution)}% of gap · tanh(pull ÷ ${FLAT_BAND_PCT}%) = ${f3(l.vote)}`} /></span></td>
                     <td style={{ textAlign: "right" }} className="faint">{l.weight.toFixed(3)}</td>
                     <td style={{ textAlign: "right" }} className={l.applied < l.weight - 1e-9 ? "neg" : "faint"}>{l.applied.toFixed(3)}</td>
-                    <td style={{ textAlign: "right" }} className={l.contribution === 0 ? "faint" : toneClass(l.contribution)}>{f3(l.contribution)}</td>
                     <td style={{ textAlign: "right" }} className="faint">{l.measuredR === null || l.measuredR === undefined ? "—" : l.measuredR.toFixed(3)}</td>
                     <td style={{ textAlign: "right" }}>
                       <span className={`pre-st ${st.cls}`}>{st.txt}</span>
@@ -1135,10 +1143,9 @@ export function LegTable({ score, filter, setFilter, votingOnly, setVotingOnly, 
                           <br />
                           {l.note}
                           <br />
-                          DEADBAND ±{LEG_BY_KEY[l.key]?.deadband.toFixed(2)}% · SCALE {LEG_BY_KEY[l.key]?.scale.toFixed(2)}% ·
-                          PLAUSIBLE ±{LEG_BY_KEY[l.key]?.plausiblePct}%{LEG_BY_KEY[l.key]?.invert ? " · INVERTED (A RISE IS BEARISH)" : ""} ·
-                          MEASURED SIGN AGREEMENT {LEG_BY_KEY[l.key]?.measuredSign === null || LEG_BY_KEY[l.key]?.measuredSign === undefined ? "—" : `${LEG_BY_KEY[l.key]?.measuredSign}%`} ·
-                          PRIOR WEIGHT {LEG_BY_KEY[l.key]?.priorWeight.toFixed(2) ?? "—"} · BACKTESTABLE {l.backtestable ? "YES" : "NO"}
+                          β {l.beta.toFixed(4)}% OF GAP PER 1% MOVE · TYPICAL MOVE ±{LEG_BY_KEY[l.key]?.sd.toFixed(2) ?? "—"}% ·
+                          CAP ±{INPUT_CLIP}% · PLAUSIBLE ±{LEG_BY_KEY[l.key]?.plausiblePct}%{LEG_BY_KEY[l.key]?.sign === -1 ? " · A RISE IS BEARISH" : ""} ·
+                          MEASURED SIGN AGREEMENT {LEG_BY_KEY[l.key]?.measuredSign === null || LEG_BY_KEY[l.key]?.measuredSign === undefined ? "—" : `${LEG_BY_KEY[l.key]?.measuredSign}%`}
                         </div>
                       </td>
                     </tr>
@@ -1154,10 +1161,11 @@ export function LegTable({ score, filter, setFilter, votingOnly, setVotingOnly, 
       </div>
 
       <p className="pre-foot" style={{ marginTop: 8 }}>
-        VOTE = tanh(READING) PAST A PER-LEG DEADBAND, THEN WEIGHTED. A MISSING LEG CONTRIBUTES 0 AND LOWERS
-        COVERAGE — IT IS NEVER COUNTED AS A FLAT TAPE. A STALE TAPE IS COUNTED AT ONE QUARTER WEIGHT. CLICK ANY ROW
-        FOR WHY THAT LEG EARNS ITS PLACE. SPECS:{" "}
-        {PRE_OPEN_LEGS.map((l) => `${l.short} ±${l.deadband.toFixed(2)}/${l.scale.toFixed(2)}`).join(" · ")}
+        GAP PULL = β × MOVE SINCE THE NIFTY CLOSE (CAPPED ±{INPUT_CLIP}%), IN % OF GAP; THE PULLS PLUS THE{" "}
+        {f2(GAP_INTERCEPT, "%")} INTERCEPT ARE THE FORECAST. WEIGHT = THE LEG&apos;S SHARE OF THE FORECAST&apos;S
+        EXPLAINED SPREAD. A MISSING LEG PULLS 0, LOWERS COVERAGE AND WIDENS σ — IT IS NEVER COUNTED AS A FLAT
+        TAPE. A STALE TAPE KEEPS ONE QUARTER OF ITS PULL. CLICK ANY ROW FOR WHY THAT LEG EARNS ITS PLACE. β:{" "}
+        {PRE_OPEN_LEGS.map((l) => `${l.short} ${l.beta.toFixed(3)}`).join(" · ")}
       </p>
     </>
   );
@@ -1183,43 +1191,42 @@ export function FactorOrigin({ score, filter, setFilter }: {
           title={GROUP_WHY[g]}
         >
           <span className="pre-factor-n">{g}</span>
-          <span className="pre-bar-cell"><DivBar v={e!.edge} title={`${g} factor edge ${f3(e!.edge)}`} /></span>
-          <span className="pre-factor-w">{e!.legs} LEGS · WEIGHT {e!.weight.toFixed(3)}</span>
+          <span className="pre-bar-cell"><DivBar v={e!.edge} title={`${g} alone: score ${f3(e!.edge)}, pull ${f2(e!.contribution, "%")}`} /></span>
+          <span className="pre-factor-w">{e!.legs} LEGS · WEIGHT {e!.weight.toFixed(3)} · PULL {f2(e!.contribution, "%")}</span>
           <span className={`pre-factor-e ${e!.edge === null ? "faint" : toneClass(e!.edge)}`}>{f3(e!.edge)}</span>
         </button>
       ))}
       {!live.length && <p className="pre-empty">NO FACTOR REPORTED — the group table is empty, which is why the call is a refusal.</p>}
       {score.conflict && (
         <p className="pre-warn" style={{ marginTop: 4 }}>
-          ⚠ {score.conflictNote} — GATE RAISED 50% TO COMPENSATE.
+          ⚠ {score.conflictNote}. MEASURED, THESE SESSIONS WERE NO HARDER TO CALL, SO THE GATE IS UNCHANGED.
         </p>
       )}
       <p className="pre-foot" style={{ marginTop: 4 }}>
-        CLICK A FACTOR TO FILTER THE LEG TABLE ABOVE TO THAT GROUP. SIX OF THE LEGS ARE ONE US-EQUITY BET SEEN SIX
-        TIMES (ES/NQ/YM CORRELATE 0.85–0.96, SPX/NDX/DJI 0.75–0.96). THE WEIGHTED AVERAGE DIVIDES THAT
-        DUPLICATION OUT AND RIDGE SHRINKAGE REMOVES WHAT IS LEFT — SO GROUPING SHOWS THE CALL&apos;S ORIGIN, IT DOES
-        NOT BUY ACCURACY.
+        CLICK A FACTOR TO FILTER THE LEG TABLE ABOVE TO THAT GROUP. EACH BAR IS WHAT THAT FACTOR ALONE WOULD SCORE
+        (2·Φ(PULL ÷ σ) − 1); THE PULL IS ITS SHARE OF THE FORECAST GAP. THE FACTORS ADD — A SPLIT TAPE NETS OUT
+        IN THE FORECAST RATHER THAN BEING AVERAGED AWAY.
       </p>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 04 · overnight tape — one card per leg, each on its own deadband axis
+// 04 · overnight tape — one card per leg, each on its own move axis
 // ---------------------------------------------------------------------------
 
 /**
- * Where this leg's move sits between zero and saturation, with its deadband
- * drawn. Scaled per leg, so ES at ±0.6% and OIL at ±1.5% are both readable on
- * one card instead of one of them being a flat line.
+ * Where this leg's move since the Nifty close sits against its own typical
+ * (1 sd) move, which is shaded. Scaled per leg, so INR at ±0.15% and OIL at
+ * ±1.7% are both readable instead of one of them being a flat line.
  */
-function TapeAxis({ chg, deadband, scale }: { chg: number | null; deadband: number; scale: number }) {
+function TapeAxis({ chg, band, span }: { chg: number | null; band: number; span: number }) {
   if (chg === null || !isFinite(chg)) {
     return <span className="pre-tc-axis"><span className="zero" /></span>;
   }
-  const dom = Math.max(scale, Math.abs(chg)) * 1.15;
+  const dom = Math.max(span, Math.abs(chg)) * 1.15;
   const pct = (v: number) => 50 + (Math.max(-dom, Math.min(dom, v)) / dom) * 50;
-  const bandL = pct(-deadband), bandR = pct(deadband);
+  const bandL = pct(-band), bandR = pct(band);
   // Positions are rounded for the DOM: a 17-digit float in a style string is
   // noise in the markup and buys no precision the browser uses.
   const px2 = (n: number) => n.toFixed(2);
@@ -1260,18 +1267,18 @@ export function TapeCards({ legs }: { legs: OpeningLeg[] }) {
             <div className="pre-tc-chg" style={{ color: toneHex(l.chg) }}>
               {l.chg === null ? (l.tail ? "REJECTED" : "NO TAPE") : f2(l.chg, "%")}
             </div>
-            <TapeAxis chg={l.chg} deadband={spec?.deadband ?? 0.1} scale={spec?.scale ?? 1} />
+            <TapeAxis chg={l.chg} band={spec?.sd ?? 1} span={(spec?.sd ?? 1) * 2} />
             <div className="pre-tc-axis-legend">
-              <span>−{spec?.scale.toFixed(1) ?? "—"}%</span>
-              <span className="faint">DEADBAND SHADED</span>
-              <span>+{spec?.scale.toFixed(1) ?? "—"}%</span>
+              <span>−{((spec?.sd ?? 0) * 2).toFixed(2)}%</span>
+              <span className="faint">±1σ SHADED</span>
+              <span>+{((spec?.sd ?? 0) * 2).toFixed(2)}%</span>
             </div>
             <div className="pre-tc-foot">
               <span className={`pre-st ${st.cls}`}>{st.txt}</span>
               <span className={l.contribution === 0 ? "faint" : toneClass(l.contribution)}>
-                CONTRIB {f3(l.contribution)}
+                PULL {f2(l.contribution, "%")}
               </span>
-              <span>{spec?.invert ? "INVERTED" : l.priorOnly ? "SHUT" : "LIVE"}</span>
+              <span>{l.priorOnly ? "SHUT" : spec?.sign === -1 ? "RISE = BEARISH" : "LIVE"}</span>
             </div>
           </div>
         );
@@ -1940,7 +1947,7 @@ export function PositionSpec({ snap }: { snap: OpeningSnap }) {
   const v: Verdict = p?.verdict ?? "NO_DATA";
   const prev = i.prevClose ?? null;
   const egapPts = snap.forecast?.expectedGapPts ?? null;
-  const sigmaPct = gapBand(p?.regime ?? null).residSd;
+  const sigmaPct = p?.sigmaPct ?? gapBand(p?.regime ?? null).residSd;
   const sigmaPts = prev ? (sigmaPct / 100) * prev : null;
   const act = tapeCheck
     ? { head: "NOTHING TO TAKE FROM THIS DESK", body: `${m?.label ?? "This market"} is shown, not called. The desk publishes no gap, no probability and no position for another venue's open — so the honest answer to where the money goes is nowhere, until a model measured on that market exists. The overnight read above is the Indian session's.` }
@@ -2104,7 +2111,7 @@ export function DataLedger({ snap, logRows, onLog }: {
         <span className="pre-card-h">Data caveats · {list.length} open</span>
         {!list.length ? (
           <p className="pre-card-b">
-            NONE — every leg reported inside its deadband and age limits, and coverage cleared the floor. An empty
+            NONE — every leg printed inside its plausibility and age limits, and coverage cleared the floor. An empty
             ledger is a result, not an absence of one.
           </p>
         ) : (
@@ -2468,15 +2475,15 @@ export function DeskLive(props: DeskLiveProps) {
 
       {p && sectionsToRender("tape") && (
         <Section id="tape">
-          <SectionHead title="Overnight tape" meta="ONE CARD PER LEG · AXIS SHOWS DEADBAND TO SATURATION" />
+          <SectionHead title="Overnight tape" meta="ONE CARD PER LEG · AXIS SHOWS GAP PULL AGAINST ±1σ" />
           <div className="pre-cols">
             <div className="pre-card">
               <TapeCards legs={p.legs} />
               <p className="pre-foot" style={{ marginTop: 8 }}>
-                EACH LEG IS READ ONLY INSIDE ITS OWN MARKET&apos;S TRADING HOURS. THE 24H INSTRUMENTS AND THE THREE
-                ASIAN INDICES ARE READ LIVE MID-SESSION; THE US CASH LEGS ARE SHUT AT THE BELL, SO THEY CONTRIBUTE
-                THE LAST COMPLETED US SESSION — THE FRESHEST US PRINT AVAILABLE AT 08:45 IST, NOT A STALE ONE. THE
-                SHADED BAND ON EACH AXIS IS THAT LEG&apos;S DEADBAND: A MOVE INSIDE IT VOTES ZERO.
+                EACH LEG IS READ ONLY INSIDE ITS OWN MARKET&apos;S TRADING HOURS. EVERY MOVE IS MEASURED FROM THE PRINT AT
+                NIFTY&apos;S LAST 15:30 IST CLOSE, SO NO LEG COUNTS NEWS THE PRIOR CLOSE ALREADY PRICED. A MARKET THAT HAS
+                BEEN SHUT SINCE THEN CONTRIBUTES ITS REAL MOVE OF ZERO. THE SHADED BAND IS ±1σ OF FORECAST ERROR: A PULL
+                INSIDE IT IS SMALLER THAN THE MODEL&apos;S OWN NOISE.
               </p>
             </div>
             <div className="pre-card">
@@ -2548,14 +2555,14 @@ export function DeskLive(props: DeskLiveProps) {
               </p>
               <p className="pre-foot">{snap.model?.validation ?? ""}</p>
               <div className="pre-meters" style={{ marginTop: 8 }}>
-                <Meter label="OOS sign agreement" value={(snap.model?.oosSignAgreement ?? 0) / 100} display={fpct(snap.model?.oosSignAgreement ?? null, "%")} tone="ok" foot={`BENCHMARK ${fpct(snap.model?.oosBenchmark ?? null, "%")}`} />
-                <Meter label="OOS directional precision" value={(snap.model?.oosPrecision ?? 0) / 100} display={fpct(snap.model?.oosPrecision ?? null, "%")} tone="ok" foot={`MEAN-GAP SPREAD ${fpct(snap.model?.oosSpreadPct ?? null, "%")}`} />
-                <Meter label="OOS RMSE gain" value={Math.min(1, (snap.model?.oosRmseGainPct ?? 0) / 25)} display={fpct(snap.model?.oosRmseGainPct ?? null, "%")} foot="VS THE UNCONDITIONAL BASE RATE" />
+                <Meter label="OOS call hit rate" value={(snap.model?.oosSignAgreement ?? 0) / 100} display={fpct(snap.model?.oosSignAgreement ?? null, "%")} tone="ok" foot={`${snap.model?.oosCalls ?? "—"} CALLS · PREVIOUS ENGINE ${fpct(snap.model?.previous?.signAgreement ?? null, "%")} ON ${snap.model?.previous?.calls ?? "—"}`} />
+                <Meter label="OOS forecast r" value={snap.model?.oosCorr ?? null} display={f2(snap.model?.oosCorr ?? null, "")} tone="ok" foot={`PREVIOUS ENGINE ${f2(snap.model?.previous?.corr ?? null, "")}`} />
+                <Meter label="OOS RMSE gain" value={Math.min(1, (snap.model?.oosRmseGainPct ?? 0) / 40)} display={fpct(snap.model?.oosRmseGainPct ?? null, "%")} foot="VS THE UNCONDITIONAL BASE RATE" />
                 <Meter
                 label="OOS Brier score" value={snap.model?.oosBrier ?? null}
                 display={f2(snap.model?.oosBrier ?? null, "")}
                 tone={(snap.model?.oosBrier ?? 1) <= 0.21 ? "ok" : "bad"}
-                foot="0.20 = A COIN FLIP ON A DICHOTOMOUS OUTCOME"
+                foot={`0.25 = A COIN FLIP · PREVIOUS ENGINE ${f2(snap.model?.previous?.brier ?? null, "")}`}
               />
               </div>
               <p className="pre-foot" style={{ marginTop: 8 }}>{snap.model?.ensembleNote ?? ""}</p>
@@ -2601,7 +2608,7 @@ export function DeskSkeleton({ density, rows, market, onMarket }: {
       </div>
       {density === "full" && (
         <p className="pre-foot">
-          FIFTEEN OVERNIGHT LEGS ARE BEING READ IN PARALLEL, EACH INSIDE ITS OWN MARKET&apos;S TRADING HOURS, PLUS
+          TEN OVERNIGHT LEGS ARE BEING READ IN PARALLEL, EACH INSIDE ITS OWN MARKET&apos;S TRADING HOURS, PLUS
           THIS MARKET&apos;S OWN SESSION TAPE.
         </p>
       )}

@@ -107,21 +107,21 @@ export default function OpeningPage() {
     const fc = snap.forecast;
     const m = snap.market;
     const legs = p.legs
-      .map((l) => `${l.short}=${l.chg === null ? (l.tail ? "TAIL_REJECTED" : "NO_TAPE") : `${l.chg.toFixed(2)}% (vote ${l.vote?.toFixed(2) ?? "—"}, weight ${l.applied.toFixed(3)}${l.stale ? ", stale x1/4" : ""}${l.priorOnly ? ", prior close" : ""})`}`)
+      .map((l) => `${l.short}=${l.chg === null ? (l.tail ? "TAIL_REJECTED" : "NO_TAPE") : `${l.chg.toFixed(2)}% (beta ${l.beta.toFixed(3)}, gap pull ${l.contribution === null ? "—" : `${l.contribution.toFixed(3)}%`}, weight ${l.applied.toFixed(3)}${l.stale ? ", stale x1/4" : ""}${l.priorOnly ? ", prior close" : ""})`}`)
       .join(", ");
     const groups = Object.entries(p.groups ?? {})
-      .map(([g, e]) => `${g}=${e && e.edge !== null ? e.edge.toFixed(3) : "—"}`)
+      .map(([g, e]) => `${g}=${e && e.contribution !== null ? `${e.contribution.toFixed(3)}%` : "—"}`)
       .join(", ");
     const facts = [
       `MARKET=${m?.label ?? "—"} (${m?.venue ?? "—"}, ${m?.mode ?? "—"}, ${m?.calibrated ? "FITTED ON THIS INDEX" : "NOT FITTED — TRANSFERRED FIT"})`,
       m?.legOverlap ? `CIRCULARITY_WARNING: THIS INDEX IS ALSO THE \`${m.legOverlap}\` LEG IN THE ENGINE` : "",
       `TARGET=${snap.target ?? "—"}`,
       `PHASE=${snap.phase ?? "—"}`,
-      `CALL=${p.verdict} EDGE=${p.edge ?? "—"} CONF=${p.confidence} COVERAGE=${p.coverage} STALE_SHARE=${p.staleShare} LEGS=${p.legsUsed}/${p.legCount}`,
-      `REGIME=${p.regime ?? "—"} BAND=${p.band ?? "—"} GATE=±${p.gate ?? "0.25"}% CONFLICT=${p.conflict ? "YES" : "NO"}`,
+      `CALL=${p.verdict} SCORE=${p.edge ?? "—"} (2*P_UP-1) CONF=${p.confidence} COVERAGE=${p.coverage} STALE_SHARE=${p.staleShare} LEGS=${p.legsUsed}/${p.legCount}`,
+      `REGIME=${p.regime ?? "—"} BAND=${p.band ?? "—"} GATE=±${p.gate ?? "—"}% CONFLICT=${p.conflict ? "YES" : "NO"}`,
       fc ? `FORECAST_GAP=${fc.expectedGapPct ?? "—"}% (${fc.expectedGapPts ?? "—"} PTS) P_UP=${fc.probUp} P_DIRECTIONAL=${fc.probDirectional}` : "FORECAST: UNAVAILABLE",
-      fc ? `FORECAST_MODEL: GAP = ${fc.interceptPct} + ${fc.slopePctPerEdge} x EDGE, RESIDUAL_SD=${fc.residualSdPct}%` : "",
-      snap.model ? `MODEL_VALIDATION: ${snap.model.sessions} SESSIONS (${snap.model.sample}), OOS SIGN AGREE ${snap.model.oosSignAgreement}% VS ${snap.model.oosBenchmark}% BENCHMARK, SPREAD ${snap.model.oosSpreadPct}%` : "",
+      fc ? `FORECAST_MODEL: GAP = ${fc.interceptPct} + SUM(BETA x MOVE SINCE NIFTY CLOSE), SIGMA=${fc.sigmaPct}% (REGIME RESIDUAL ${fc.residualSdPct}%)` : "",
+      snap.model ? `MODEL_VALIDATION: ${snap.model.sessions} SESSIONS (${snap.model.sample}), WALK-FORWARD FORECAST r ${snap.model.oosCorr}, CALL HIT ${snap.model.oosSignAgreement}% ON ${snap.model.oosCalls} CALLS, RMSE GAIN ${snap.model.oosRmseGainPct}%, BRIER ${snap.model.oosBrier}` : "",
       `INDIA_VIX=${snap.vix?.last ?? "—"} (${snap.vix?.chg !== null && snap.vix?.chg !== undefined ? `${snap.vix.chg.toFixed(2)}%` : "—"})`,
       `${m?.label ?? "INDEX"}_OPEN_GAP=${snap.gap?.gapPct !== null && snap.gap?.gapPct !== undefined ? `${snap.gap.gapPct.toFixed(2)}%` : "NOT_OPENED"}`,
       snap.confirm?.forecastErrPct !== null && snap.confirm?.forecastErrPct !== undefined
@@ -160,7 +160,7 @@ export default function OpeningPage() {
         <>
           <p className="pre-card-b">
             Runs the pre-market strategist over the published wire: the call, the forecast, every leg&apos;s reading,
-            vote and applied weight, the factor edges and the caveats. It is told not to re-derive or override the
+            beta, gap pull and applied weight, each factor's pull and the caveats. It is told not to re-derive or override the
             engine — if the desk says stand aside, it says stand aside.
           </p>
           <div>

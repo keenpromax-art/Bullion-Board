@@ -77,7 +77,12 @@ const edge = o.dirSignPct !== null && o.dirBasePct !== null ? o.dirSignPct - o.d
           sub={`GAP-UP CALLS ${o.greenMean !== null ? `+${o.greenMean.toFixed(2)}` : "—"}% vs GAP-DOWN ${o.redMean !== null ? o.redMean.toFixed(2) : "—"}%${o.spreadT !== null ? ` · t=${o.spreadT}` : ""}`}
           cls={toneClass(o.spreadPct)}
         />
-        <Cell lbl="Expectation / unit edge" val={h.edgeToGapBps !== null ? `${h.edgeToGapBps} bps` : "—"} sub={`IN-SAMPLE · PUBLISHED PER BAND BELOW`} />
+        <Cell
+          lbl="Forecast r vs gap"
+          val={o.corr !== null ? o.corr.toFixed(3) : "—"}
+          sub={`PREVIOUS ENGINE ${h.legacy?.corr !== null && h.legacy?.corr !== undefined ? h.legacy.corr.toFixed(3) : "—"} · SAME SESSIONS`}
+          cls={(o.corr ?? 0) > (h.legacy?.corr ?? 1) ? "pos" : ""}
+        />
         <Cell lbl="Publish gate" val={`±${h.egapMin.toFixed(2)}%`} sub="IN FORECAST UNITS — SEE OPERATING CURVE" />
         <Cell
           lbl="Forecast RMSE"
@@ -89,6 +94,8 @@ const edge = o.dirSignPct !== null && o.dirBasePct !== null ? o.dirSignPct - o.d
         <Cell lbl="In-sample sign agree" val={is.dirSignPct !== null ? `${is.dirSignPct.toFixed(1)}%` : "—"} sub="FIT ON ITS OWN SAMPLE — NOT THE HEADLINE" cls="faint" />
       </div>
 
+      {h.legacy && <EngineCompare h={h} />}
+
       <div className="panel" style={{ marginTop: 12, borderColor: "color-mix(in srgb, var(--amber) 35%, transparent)" }}>
         <p className="p-head">Read this before quoting any percentage above</p>
         <ul style={{ margin: 0, paddingLeft: 16, fontSize: 11.5, lineHeight: 1.65 }}>
@@ -99,14 +106,16 @@ const edge = o.dirSignPct !== null && o.dirBasePct !== null ? o.dirSignPct - o.d
             {alwaysUp.toFixed(1)}% on the same sample. Use the directional row instead.
           </li>
           <li className="muted">
-            <strong className="muted">The headline is out-of-sample.</strong> Weights are re-fitted on
-            60-session folds and each fold is scored only on strictly later sessions. The in-sample figure
+            <strong className="muted">The headline is out-of-sample.</strong> The betas are re-fitted every 20
+            sessions after a 240-session warm-up, and each block is scored only on strictly later sessions
+            ({o.folds ?? "—"} blocks from {h.oosFrom ?? "—"}). The in-sample figure
             ({is.dirSignPct?.toFixed(1) ?? "—"}%) is printed beside it so the gap between the two cannot be
             quietly dropped.
           </li>
           <li className="muted">
-            Each leg is rebuilt from the last print its OWN market had produced at 09:00 IST. Reading a shut
-            market&apos;s &quot;live&quot; price is what used to make this scorecard grade a model nobody ran.
+            Each leg is rebuilt as its move from the print at the prior Nifty 15:30 IST close to the last
+            settled print at 09:00 IST — the same reading the live desk takes. A market shut over that window
+            contributes its real move of zero.
             {!h.noHourlyLegs.length ? "" : ` NO HOURLY HISTORY FOR ${h.noHourlyLegs.join(", ")} — FELL BACK TO PRIOR DAILY CLOSE.`}
           </li>
           <li className="muted">
@@ -118,31 +127,54 @@ const edge = o.dirSignPct !== null && o.dirBasePct !== null ? o.dirSignPct - o.d
             called — not a flattering average, and not a different sample size.
           </li>
           <li className="muted">
-            <strong className="muted">Confidence does not order accuracy.</strong>{" "}
-            {h.confCalibration?.monotone === false ? (
-              <>
-                The desk is consistently <em>under</em>-promising — stated {topConf?.label ?? "—"} confidence of{" "}
-                {topConf?.statedPct?.toFixed(1) ?? "—"}% was right{" "}
-                {topConf?.hitPct?.toFixed(1) ?? "—"}% of the time — but the hit rate is roughly flat across
-                every band, so a higher number does not mean a likelier call. Read it as a tape-quality
-                read-out, not a probability.
-              </>
-            ) : h.confCalibration?.monotone === true ? (
-              <>Higher confidence bands measure more accurate on this rebuild. The ordering, and its per-band
-                calibration gap, are printed in the confidence table.</>
-            ) : (
-              <>Too few bands carry enough directional calls to judge the ordering. The bands are printed below
-                rather than dropped.</>
-            )}
-          </li>
-          <li className="muted">
-            A low confidence band is mostly <em>stand aside</em>, not a weak call: the publish gate floors
-            confidence at 0.45 × tape quality, so the 20–40% bands are mostly FLAT sessions the desk declined
-            to call. Grade them and you are grading the gate, not the model.
+            <strong className="muted">Confidence is a probability, and it is graded as one.</strong>{" "}
+            It is the model&apos;s own P(this verdict is graded a hit), from the forecast and its measured error.
+            {topConf ? <> Stated {topConf.statedPct?.toFixed(1) ?? "—"}% in the {topConf.label} band came true{" "}
+              {topConf.hitPct?.toFixed(1) ?? "—"}% of the time.</> : null}{" "}
+            {h.confCalibration?.meanAbsCalibPts !== null && h.confCalibration?.meanAbsCalibPts !== undefined
+              ? `Mean miss across bands: ${h.confCalibration.meanAbsCalibPts.toFixed(1)} pts.`
+              : "Too few sessions per band to quote a mean miss."}{" "}
+            Stand-aside calls are graded too: their stated odds of a flat open run low, because forecast
+            errors bunch near zero more tightly than a normal curve assumes.
           </li>
           {h._meta.limits.map((l, i) => <li key={i} className="muted">{l}</li>)}
         </ul>
       </div>
+    </div>
+  );
+}
+
+/** The engine this one replaced, on its shipped constants, over the same out-of-sample sessions. */
+function EngineCompare({ h }: { h: HistoryWire }) {
+  const n = h.oos, o = h.legacy;
+  const rows: Array<{ k: string; now: string; was: string; better: boolean | null }> = [
+    { k: "FORECAST r vs GAP", now: n.corr?.toFixed(3) ?? "—", was: o.corr?.toFixed(3) ?? "—", better: n.corr !== null && o.corr !== null ? n.corr > o.corr : null },
+    { k: "RMSE GAIN vs BASE RATE", now: n.rmseGainPct !== null ? `${n.rmseGainPct.toFixed(1)}%` : "—", was: o.rmseGainPct !== null ? `${o.rmseGainPct.toFixed(1)}%` : "—", better: n.rmseGainPct !== null && o.rmseGainPct !== null ? n.rmseGainPct > o.rmseGainPct : null },
+    { k: "BRIER ON P(GAP UP)", now: n.brier?.toFixed(3) ?? "—", was: o.brier?.toFixed(3) ?? "—", better: n.brier !== null && o.brier !== null ? n.brier < o.brier : null },
+    { k: "PUBLISHED CALLS", now: `${n.dirCalls} at ±${h.egapMin.toFixed(2)}%`, was: `${o.dirCalls} at ±${o.gate.toFixed(2)}%`, better: n.dirCalls > o.dirCalls },
+    { k: "HIT RATE ON CALLS", now: n.dirSignPct !== null ? `${n.dirSignPct.toFixed(1)}% of ${n.dirN}` : "—", was: o.dirSignPct !== null ? `${o.dirSignPct.toFixed(1)}% of ${o.dirN}` : "—", better: n.dirSignPct !== null && o.dirSignPct !== null ? n.dirSignPct >= o.dirSignPct - 1 : null },
+    { k: "PRECISION ON |GAP|", now: n.precisionPct !== null ? `${n.precisionPct.toFixed(1)}%` : "—", was: o.precisionPct !== null ? `${o.precisionPct.toFixed(1)}%` : "—", better: null },
+  ];
+  return (
+    <div className="panel" style={{ marginTop: 12 }}>
+      <p className="p-head">This engine vs the previous one — same {n.graded} out-of-sample sessions</p>
+      <div className="scrollx">
+        <table className="plain">
+          <thead>
+            <tr><th>MEASURE</th><th style={{ textAlign: "right" }}>THIS ENGINE</th><th style={{ textAlign: "right" }}>PREVIOUS</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.k}>
+                <td><strong>{r.k}</strong></td>
+                <td style={{ textAlign: "right" }} className={r.better === null ? "" : r.better ? "pos" : "neg"}>{r.now}</td>
+                <td style={{ textAlign: "right" }} className="faint">{r.was}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="faint" style={{ fontSize: 10.5, margin: "6px 0 0" }}>{o.note}</p>
     </div>
   );
 }
@@ -172,9 +204,9 @@ function LegEvidenceTable({ h }: { h: HistoryWire }) {
               <th style={{ textAlign: "right" }}>N</th>
               <th style={{ textAlign: "right" }}>r(vs GAP)</th>
               <th style={{ textAlign: "right" }}>SIGN AGREE</th>
-              <th style={{ textAlign: "right" }}>PRIOR</th>
-              <th style={{ textAlign: "right" }}>FITTED</th>
-              <th style={{ textAlign: "right" }}>SHIPPED</th>
+              <th style={{ textAlign: "right" }}>β SHIPPED</th>
+              <th style={{ textAlign: "right" }}>β REFIT</th>
+              <th style={{ textAlign: "right" }}>SHARE</th>
               <th>HOW IT WAS READ</th>
             </tr>
           </thead>
@@ -190,9 +222,9 @@ function LegEvidenceTable({ h }: { h: HistoryWire }) {
                   <td style={{ textAlign: "right" }} className="faint">{w.n}</td>
                   <td style={{ textAlign: "right" }} className={toneClass(w.r)}>{w.r === null ? "—" : w.r.toFixed(3)}</td>
                   <td style={{ textAlign: "right" }}><PctCell v={w.signAgree} base={oBase(h)} n={w.n} /></td>
-                  <td style={{ textAlign: "right" }} className="faint">{w.priorWeight.toFixed(2)}</td>
-                  <td style={{ textAlign: "right" }} className="faint">{w.fittedWeight.toFixed(3)}</td>
-                  <td style={{ textAlign: "right" }}>{w.weight.toFixed(3)}</td>
+                  <td style={{ textAlign: "right" }} className={toneClass(w.beta)}>{w.beta.toFixed(4)}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{w.betaRefit === null ? "—" : w.betaRefit.toFixed(4)}</td>
+                  <td style={{ textAlign: "right" }}>{(w.weight * 100).toFixed(1)}%</td>
                   <td className="faint" style={{ fontSize: 10.5 }}>
                     {Object.entries(w.how).map(([k, v]) => `${k.replace(/_/g, " ").toLowerCase()} ${v}`).join(" · ")}
                   </td>
@@ -203,15 +235,16 @@ function LegEvidenceTable({ h }: { h: HistoryWire }) {
         </table>
       </div>
       <p className="faint" style={{ fontSize: 10.5, margin: "6px 0 0" }}>
-        WEIGHT = 30% TOWARD THE HAND PRIOR + 70% TOWARD THE RIDGE COEFFICIENT. `HOW IT WAS READ` SHOWS HOW MANY
-        SESSIONS CAME FROM A LIVE 1H PRINT VERSUS A PRIOR DAILY CLOSE — IF A LEG FELL BACK TO PRIOR CLOSE FOR
-        MOST OF THE SAMPLE ITS r IS UNDERSTATED AND ITS WEIGHT IS TOO SMALL.
+        β = GAP % PER 1% MOVE IN THE LEG SINCE THE NIFTY CLOSE, FROM A RIDGE FIT HELD TO EACH LEG&apos;S ECONOMIC
+        SIGN. β REFIT = THE SAME FIT ON THIS REBUILD&apos;S SAMPLE. SHARE = |β| × THE LEG&apos;S OWN SPREAD, AS A SHARE
+        OF THE TOTAL — WHAT THE LEG ACTUALLY MOVES THE FORECAST BY. `HOW IT WAS READ` COUNTS SESSIONS BY SOURCE:
+        A LIVE 1H PRINT, A MARKET SHUT OVER THE WINDOW (A REAL ZERO), OR NO PRINT.
       </p>
       <p className="muted" style={{ fontSize: 11, margin: "6px 0 0" }}>
-        <strong className="muted">DO NOT READ THIS TABLE AS &quot;HIGH r = GOOD LEG, LOW r = DROP IT&quot;.</strong>{" "}
-        Deleting every leg whose sign agreement is under 58% made the engine measurably WORSE (RMSE gain fell to
-        15.0% from 16.8%). A weakly-informative reading still cancels noise when it is averaged in — which is the
-        actual job most of these legs are doing.
+        <strong className="muted">r AND SHARE ARE DIFFERENT QUESTIONS.</strong>{" "}
+        ES and YM correlate equally with the gap, but they carry the same news, so the fit hands the weight to one
+        of them. Legs tested and cut because the fit sent them to zero once these were in: NQ, the US cash
+        closes, the US 10-year, US VIX, the dollar index, Taiwan and Shanghai.
       </p>
     </div>
   );
@@ -223,13 +256,15 @@ function CalibrationTable({ h }: { h: HistoryWire }) {
   const maxAbs = Math.max(0.45, ...h.calibration.map((c) => Math.abs(c.avgGapPct ?? 0)));
   return (
     <div className="panel">
-      <p className="p-head">Calibration — measured outcome per edge bucket, out-of-sample</p>
+      <p className="p-head">Calibration — stated P(gap up) against what happened, per score bucket, out-of-sample</p>
       <div className="scrollx">
         <table className="plain">
           <thead>
             <tr>
-              <th>EDGE BUCKET</th>
+              <th>SCORE BUCKET</th>
               <th style={{ textAlign: "right" }}>N</th>
+              <th style={{ textAlign: "right" }}>STATED P(UP)</th>
+              <th style={{ textAlign: "right" }}>GAPPED UP</th>
               <th style={{ textAlign: "right" }}>DIR N</th>
               <th style={{ textAlign: "right" }}>SIGN AGREE</th>
               <th style={{ textAlign: "right" }}>AVG GAP %</th>
@@ -242,6 +277,8 @@ function CalibrationTable({ h }: { h: HistoryWire }) {
               <tr key={c.key}>
                 <td><strong>{c.label}</strong></td>
                 <td style={{ textAlign: "right" }} className="faint">{c.n}</td>
+                <td style={{ textAlign: "right" }} className="faint">{c.statedUpPct === null ? "—" : `${c.statedUpPct.toFixed(1)}%`}</td>
+                <td style={{ textAlign: "right" }}><PctCell v={c.upPct} n={c.n} /></td>
                 <td style={{ textAlign: "right" }} className="faint">{c.dirN}</td>
                 <td style={{ textAlign: "right" }}><PctCell v={c.dirSignPct} base={h.oos.dirBasePct} n={c.dirN} /></td>
                 <td style={{ textAlign: "right" }} className={toneClass(c.avgGapPct)}>{f2(c.avgGapPct, "%")}</td>
@@ -265,7 +302,9 @@ function CalibrationTable({ h }: { h: HistoryWire }) {
         </table>
       </div>
       <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
-        SIGN AGREE uses only genuinely directional gaps and is struck against the{" "}
+        STATED P(UP) IS THE MEAN PROBABILITY THE DESK PUBLISHED IN THE BUCKET; GAPPED UP IS HOW OFTEN THE OPEN
+        WAS ABOVE THE PRIOR CLOSE. THE CLOSER THE TWO, THE MORE THE SCORE CAN BE READ AS ODDS. SIGN AGREE uses
+        only genuinely directional gaps and is struck against the{" "}
         {(h.oos.dirBasePct ?? 0).toFixed(1)}% benchmark. `n/a` means fewer than {MIN_N} directional samples —
         those buckets are printed, not hidden, because a suppressed row reads as a missing measurement.
       </p>
@@ -317,24 +356,23 @@ function OperatingCurve({ h }: { h: HistoryWire }) {
                   <td style={{ textAlign: "right" }} className="faint">{g.dirBasePct !== null ? `${g.dirBasePct.toFixed(1)}%` : "—"}</td>
                   <td style={{ textAlign: "right" }} className={toneClass(g.spreadPct)}>{g.spreadPct === null ? "—" : `${g.spreadPct >= 0 ? "+" : ""}${g.spreadPct.toFixed(2)}%`}</td>
                   <td className="faint" style={{ fontSize: 11 }}>
-                    {g.egapMin <= 0.2 ? "WIDE — MOST DIRECTIONAL SESSIONS, LOWEST PRECISION"
-                      : g.egapMin <= 0.26 ? "BALANCED — WHAT THE DESK SHIPS"
-                        : g.egapMin <= 0.32 ? "SELECTIVE"
-                          : "NARROW — FEW CALLS, HIGHEST PRECISION"}
+                    {live ? "WHAT THE DESK SHIPS — 2× THE FLAT BAND"
+                      : g.egapMin < h.egapMin ? "WIDER — MORE CALLS, LOWER HIT RATE"
+                        : "NARROWER — FEWER CALLS"}
                   </td>
                 </tr>
               );
             })}
-            <tr style={{ borderTop: "1px solid var(--grid)" }}>
-              <td><strong className="faint">edge ≥ {h.legacyGate.edgeMin.toFixed(2)} × regime</strong></td>
-              <td style={{ textAlign: "right" }} className="faint">{h.legacyGate.dirCalls}</td>
-              <td style={{ textAlign: "right" }} className="faint">{h.legacyGate.dirN}</td>
-              <td style={{ textAlign: "right" }} className="faint">{h.legacyGate.precisionPct !== null ? `${h.legacyGate.precisionPct.toFixed(1)}%` : "—"}</td>
-              <td style={{ textAlign: "right" }} className="faint">{h.legacyGate.dirSignPct !== null ? `${h.legacyGate.dirSignPct.toFixed(1)}%` : "—"}</td>
-              <td style={{ textAlign: "right" }} className="faint">{h.legacyGate.dirBasePct !== null ? `${h.legacyGate.dirBasePct.toFixed(1)}%` : "—"}</td>
-              <td style={{ textAlign: "right" }} className="faint">{h.legacyGate.spreadPct !== null ? `${h.legacyGate.spreadPct >= 0 ? "+" : ""}${h.legacyGate.spreadPct.toFixed(2)}%` : "—"}</td>
-              <td className="faint" style={{ fontSize: 11 }}>THE PREVIOUS GATE, SAME ROWS — FOR COMPARISON ONLY</td>
-            </tr>
+            {h.legacy && <tr style={{ borderTop: "1px solid var(--grid)" }}>
+              <td><strong className="faint">previous engine ±{h.legacy.gate.toFixed(2)}%</strong></td>
+              <td style={{ textAlign: "right" }} className="faint">{h.legacy.dirCalls}</td>
+              <td style={{ textAlign: "right" }} className="faint">{h.legacy.dirN}</td>
+              <td style={{ textAlign: "right" }} className="faint">{h.legacy.precisionPct !== null ? `${h.legacy.precisionPct.toFixed(1)}%` : "—"}</td>
+              <td style={{ textAlign: "right" }} className="faint">{h.legacy.dirSignPct !== null ? `${h.legacy.dirSignPct.toFixed(1)}%` : "—"}</td>
+              <td style={{ textAlign: "right" }} className="faint">{h.legacy.dirBasePct !== null ? `${h.legacy.dirBasePct.toFixed(1)}%` : "—"}</td>
+              <td style={{ textAlign: "right" }} className="faint">{h.legacy.spreadPct !== null ? `${h.legacy.spreadPct >= 0 ? "+" : ""}${h.legacy.spreadPct.toFixed(2)}%` : "—"}</td>
+              <td className="faint" style={{ fontSize: 11 }}>THE PREVIOUS ENGINE, SAME SESSIONS — FOR COMPARISON ONLY</td>
+            </tr>}
           </tbody>
         </table>
       </div>
@@ -346,30 +384,29 @@ function OperatingCurve({ h }: { h: HistoryWire }) {
         DOES NOT KNOW. THE SHIPPED ROW IS A BALANCED DEFAULT, NOT A CLAIMED OPTIMUM.
       </p>
       <p className="faint" style={{ fontSize: 10.5, margin: "6px 0 0" }}>
-        THE GATE IS IN FORECAST PERCENT, NOT EDGE UNITS. THE PREVIOUS GATE WAS `|edge| ≥ 0.30 × REGIME_MULT`,
-        WHICH PUBLISHED &quot;GAP UP&quot; FOR FORECASTS THAT DIFFERED BY 40% IN SIZE BETWEEN CALM AND NORMAL TAPE,
-        AND DOUBLE-COUNTED THE REGIME CONDITIONING THAT THE BAND SLOPE ALREADY APPLIES.
+        THE GATE IS IN FORECAST PERCENT. ±{h.egapMin.toFixed(2)}% IS TWICE THE ±{h.band}% BAND INSIDE WHICH AN OPEN
+        IS GRADED FLAT, SO A PUBLISHED CALL NEEDS THE FORECAST TO CLEAR FLAT BY A FULL BAND&apos;S WIDTH.
       </p>
     </div>
   );
 }
 
-/** Regime conditioning now comes from the band slope, not a hand-set dial. */
+/** Regime sets the error bar, not the forecast. */
 function RegimeTable({ h }: { h: HistoryWire }) {
   return (
     <div className="panel">
-      <p className="p-head">Regime — conditioning comes from the band slope, not a hand-set dial</p>
+      <p className="p-head">Regime — India VIX sets the forecast&apos;s error bar, not its size</p>
       <div className="scrollx">
         <table className="plain">
-          <thead><tr><th>REGIME</th><th>INDIA VIX</th><th>BAND</th><th style={{ textAlign: "right" }}>SLOPE</th><th style={{ textAlign: "right" }}>RESID σ</th><th style={{ textAlign: "right" }}>CALLS</th><th style={{ textAlign: "right" }}>PRECISION</th><th style={{ textAlign: "right" }}>SPREAD</th><th>GAP-UP / GAP-DOWN CALLS AVG</th></tr></thead>
+          <thead><tr><th>REGIME</th><th>INDIA VIX</th><th>BAND</th><th style={{ textAlign: "right" }}>RESID σ</th><th style={{ textAlign: "right" }}>SESSIONS</th><th style={{ textAlign: "right" }}>CALLS</th><th style={{ textAlign: "right" }}>PRECISION</th><th style={{ textAlign: "right" }}>SPREAD</th><th>GAP-UP / GAP-DOWN CALLS AVG</th></tr></thead>
           <tbody>
             {h.regimeSplit.map((r) => (
               <tr key={r.regime}>
                 <td><strong className={r.regime === "STRESS" ? "pos" : r.regime === "CALM" ? "neg" : ""}>{r.regime}</strong></td>
                 <td className="faint">{r.regime === "CALM" ? "< 13" : r.regime === "STRESS" ? "> 18" : "13 – 18"}</td>
                 <td><span className="badge">{r.band}</span></td>
-                <td style={{ textAlign: "right" }}>{r.bandSlope.toFixed(2)}</td>
-                <td style={{ textAlign: "right" }} className="faint">{r.bandResidSd.toFixed(2)}</td>
+                <td style={{ textAlign: "right" }}>{r.bandResidSd.toFixed(2)}%</td>
+                <td style={{ textAlign: "right" }} className="faint">{r.sessions}</td>
                 <td style={{ textAlign: "right" }}>{r.calls}</td>
                 <td style={{ textAlign: "right" }}><PctCell v={r.precisionPct} base={94} n={r.n} /></td>
                 <td style={{ textAlign: "right" }} className={toneClass(r.spreadPct)}>{r.spreadPct === null ? "n/a" : `${r.spreadPct >= 0 ? "+" : ""}${r.spreadPct.toFixed(2)}%`}</td>
@@ -382,10 +419,10 @@ function RegimeTable({ h }: { h: HistoryWire }) {
         </table>
       </div>
       <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
-        NORMAL AND STRESS SHARE A BAND, SO A GATE IN FORECAST UNITS ALREADY TREATS THEM THE SAME — AND IT
-        TREATS CALM TIGHTER WITHOUT ANY HAND-SET MULTIPLIER, BECAUSE THE CALM SLOPE IS 0.43 AGAINST 0.59.
-        MEASURED ON TOP OF THAT GATE, THE OLD REGIME MULTIPLIER CHANGED NOTHING (PRECISION 93.7% EITHER WAY)
-        WHILE COSTING 24 CALLS, SO IT WAS REMOVED RATHER THAN KEPT AS A DIAL.
+        THE BETAS ARE THE SAME IN EVERY REGIME: A 1% MOVE IN THE RUPEE MEANS THE SAME THING ON A QUIET DAY AND
+        A LOUD ONE. WHAT CHANGES IS HOW WRONG THE FORECAST CAN BE — THE RESIDUAL σ ROUGHLY DOUBLES ONCE INDIA
+        VIX IS 13 OR HIGHER — SO REGIME MOVES THE PROBABILITY AND THE CONFIDENCE, NEVER THE EXPECTED GAP.
+        NORMAL AND STRESS SHARE ONE BAND BECAUSE A SEPARATE STRESS BAND HAD TOO FEW SESSIONS TO MEASURE.
       </p>
     </div>
   );
@@ -436,15 +473,15 @@ function SessionLog({ h }: { h: HistoryWire }) {
         ))}
         <span style={{ flex: 1 }} />
         <ExportButton desk="109" name="Opening scorecard" build={() => ({
-          head: ["DATE", "EDGE", "EXPECTED_GAP_PCT", "COVERAGE", "STALE_SHARE", "VERDICT", "REGIME", "CONFLICT", "GAP_PCT", "DAY_PCT", "GAP_OUTCOME", "DAY_OUTCOME"],
-          rows: rows.map((r) => [r.date, r.edge, r.egap, r.coverage, r.staleShare, r.verdict, r.regime, r.conflict, r.gapPct, r.dayPct, r.gapOutcome, r.dayOutcome]),
+          head: ["DATE", "SCORE", "PROB_UP", "CONFIDENCE", "EXPECTED_GAP_PCT", "COVERAGE", "STALE_SHARE", "VERDICT", "REGIME", "CONFLICT", "GAP_PCT", "DAY_PCT", "GAP_OUTCOME", "DAY_OUTCOME"],
+          rows: rows.map((r) => [r.date, r.edge, r.probUp ?? null, r.confidence ?? null, r.egap, r.coverage, r.staleShare, r.verdict, r.regime, r.conflict, r.gapPct, r.dayPct, r.gapOutcome, r.dayOutcome]),
         })} />
       </div>
       <div className="scrollx">
         <table className="plain">
           <thead>
             <tr>
-              <th>DATE</th><th style={{ textAlign: "right" }}>EDGE</th>
+              <th>DATE</th><th style={{ textAlign: "right" }}>SCORE</th>
               <th style={{ textAlign: "right" }}>FORECAST</th><th style={{ textAlign: "right" }}>COV</th>
               <th>CALL</th><th>REGIME</th><th style={{ textAlign: "right" }}>GAP %</th>
               <th style={{ textAlign: "right" }}>DAY %</th><th>GAP OUTCOME</th><th>DAY OUTCOME</th>
@@ -497,7 +534,7 @@ function ProvenancePanel({ h }: { h: HistoryWire }) {
           sub={h.missingLegs.length ? "NO DAILY HISTORY" : "ALL PRESENT"}
           cls={h.missingLegs.length ? "neg" : "pos"}
         />
-        <Cell lbl="OOS folds" val={String(h.oos.folds)} sub={`GLOBAL SLOPE MED ${d.globalSlopeMed ?? "—"}`} />
+        <Cell lbl="OOS refits" val={String(h.oos.folds ?? "—")} sub={`SCORED FROM ${h.oosFrom ?? "—"}`} />
         <Cell
           lbl="Conflicted sessions"
           val={String(h.conflict.n)}
@@ -508,50 +545,77 @@ function ProvenancePanel({ h }: { h: HistoryWire }) {
         <Cell
           lbl="Constant drift"
           val={d.stale ? "STALE" : "IN SYNC"}
-          sub={d.stale ? "PUBLISHED != MEASURED — SEE BANDS" : "PUBLISHED == MEASURED"}
+          sub={d.forecastDriftPct === null ? "—" : `SHIPPED vs REFIT FORECAST ${d.forecastDriftPct.toFixed(1)}% OF GAP σ`}
           cls={d.stale ? "neg" : "pos"}
         />
       </div>
 
-      <p className="p-head" style={{ marginTop: 12 }}>Forecast bands — the slope is regime-dependent, so it is published per band</p>
+      <p className="p-head" style={{ marginTop: 12 }}>Betas — shipped against this rebuild</p>
       <div className="scrollx">
         <table className="plain">
           <thead>
             <tr>
-              <th>BAND</th><th style={{ textAlign: "right" }}>FOLDS</th>
-              <th style={{ textAlign: "right" }}>SLOPE SHIPPED</th><th style={{ textAlign: "right" }}>SLOPE MEASURED</th>
-              <th style={{ textAlign: "right" }}>SLOPE RANGE</th><th style={{ textAlign: "right" }}>DRIFT</th>
-              <th style={{ textAlign: "right" }}>INTERCEPT</th><th style={{ textAlign: "right" }}>RESID σ</th>
+              <th>LEG</th><th style={{ textAlign: "right" }}>SHIPPED</th>
+              <th style={{ textAlign: "right" }}>REFIT, ALL SESSIONS</th>
+              <th style={{ textAlign: "right" }}>MEDIAN OF ROLLING FITS</th>
+              <th style={{ textAlign: "right" }}>ROLLING RANGE</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.coefs.map((c) => (
+              <tr key={c.key}>
+                <td><strong className="sec">{c.short}</strong></td>
+                <td style={{ textAlign: "right" }}>{c.shipped.toFixed(4)}</td>
+                <td style={{ textAlign: "right" }} className="faint">{c.refit === null ? "—" : c.refit.toFixed(4)}</td>
+                <td style={{ textAlign: "right" }} className="faint">{c.measured === null ? "—" : c.measured.toFixed(4)}</td>
+                <td style={{ textAlign: "right" }} className="faint">{c.range[0] ?? "—"} … {c.range[1] ?? "—"}</td>
+              </tr>
+            ))}
+            <tr style={{ borderTop: "1px solid var(--grid)" }}>
+              <td><strong>INTERCEPT</strong></td>
+              <td style={{ textAlign: "right" }}>{d.interceptShipped.toFixed(3)}%</td>
+              <td style={{ textAlign: "right" }} className="faint">—</td>
+              <td style={{ textAlign: "right" }} className="faint">{d.interceptMeasured === null ? "—" : `${d.interceptMeasured.toFixed(3)}%`}</td>
+              <td />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p className="p-head" style={{ marginTop: 12 }}>Error bands — the forecast&apos;s σ by India VIX</p>
+      <div className="scrollx">
+        <table className="plain">
+          <thead>
+            <tr>
+              <th>BAND</th><th style={{ textAlign: "right" }}>N</th>
+              <th style={{ textAlign: "right" }}>σ SHIPPED</th><th style={{ textAlign: "right" }}>σ MEASURED</th>
+              <th style={{ textAlign: "right" }}>DRIFT</th>
             </tr>
           </thead>
           <tbody>
             {d.bands.map((b) => (
               <tr key={b.key}>
                 <td><strong>{b.key}</strong> <span className="faint" style={{ fontSize: 10.5 }}>{b.label}</span></td>
-                <td style={{ textAlign: "right" }} className="faint">{b.folds}</td>
-                <td style={{ textAlign: "right" }}>{b.slopeShipped.toFixed(2)}</td>
-                <td style={{ textAlign: "right" }}>{b.slopeMeasured === null ? "—" : b.slopeMeasured.toFixed(3)}</td>
-                <td style={{ textAlign: "right" }} className="faint">{b.slopeRange[0] ?? "—"} … {b.slopeRange[1] ?? "—"}</td>
-                <td style={{ textAlign: "right" }} className={b.slopeDriftPct === null ? "faint" : Math.abs(b.slopeDriftPct) > 20 ? "neg" : "pos"}>
-                  {b.slopeDriftPct === null ? "—" : `${b.slopeDriftPct >= 0 ? "+" : ""}${b.slopeDriftPct}%`}
+                <td style={{ textAlign: "right" }} className="faint">{b.n}</td>
+                <td style={{ textAlign: "right" }}>{b.residSdShipped.toFixed(3)}%</td>
+                <td style={{ textAlign: "right" }}>{b.residSdMeasured === null ? "—" : `${b.residSdMeasured.toFixed(3)}%`}</td>
+                <td style={{ textAlign: "right" }} className={b.driftPct === null ? "faint" : Math.abs(b.driftPct) > 20 ? "neg" : "pos"}>
+                  {b.driftPct === null ? "—" : `${b.driftPct >= 0 ? "+" : ""}${b.driftPct.toFixed(1)}%`}
                 </td>
-                <td style={{ textAlign: "right" }} className="faint">{b.interceptShipped.toFixed(2)} / {b.interceptMeasured === null ? "—" : b.interceptMeasured.toFixed(3)}</td>
-                <td style={{ textAlign: "right" }} className="faint">{b.residSdShipped.toFixed(2)} / {b.residSdMeasured === null ? "—" : b.residSdMeasured.toFixed(3)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
-        SHIPPED / MEASURED. THE GAP DISTRIBUTION IS HETEROSKEDASTIC IN VIX — MEAN |GAP| AND THE FORECAST
-        RESIDUAL BOTH SCALE WITH IT — SO A SINGLE SLOPE MIS-STATES EVERY CALL BY REGIME. A THIRD STRESS BAND
-        WAS TESTED AND REFUSED: IT BOUGHT 0.5 POINTS OF RMSE, COST BRIER, AND HAD ONLY FIVE FOLDS WITH AN
-        INTERCEPT RANGING +0.09% TO +0.27%, WHICH IS NOT A NUMBER TO PUBLISH.
+        σ MEASURED IS THE OUT-OF-SAMPLE FORECAST ERROR IN EACH BAND. IT IS WHAT TURNS AN EXPECTED GAP INTO P(UP)
+        AND INTO EACH VERDICT&apos;S CONFIDENCE, SO A σ THAT HAS DRIFTED MAKES EVERY PROBABILITY ON THE DESK WRONG
+        BY THE SAME FACTOR.
       </p>
       {d.stale && (
         <p className="neg" style={{ fontSize: 12, margin: "10px 0 0", fontWeight: 700 }}>
-          ⚠ A PUBLISHED BAND SLOPE HAS DRIFTED &gt;20% FROM WHAT THIS REBUILD MEASURES — THE LIVE FORECAST
-          IS OVER- OR UNDER-STATING EVERY CALL IN THAT REGIME. {d.note}
+          ⚠ THE SHIPPED BETAS OR ERROR BANDS HAVE DRIFTED FROM WHAT THIS REBUILD MEASURES — THE LIVE
+          FORECAST AND ITS PROBABILITIES ARE OFF BY THAT MUCH. {d.note}
         </p>
       )}
       <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>{m.method}.</p>
@@ -562,8 +626,8 @@ function ProvenancePanel({ h }: { h: HistoryWire }) {
 }
 
 /**
- * Confidence calibration — the direct question: when the desk printed a
- * confidence, how often was it right, and did being right pay?
+ * Confidence calibration — the desk publishes confidence as P(this verdict is
+ * graded a hit), so every verdict, FLAT included, is graded against it.
  *
  * The three numbers that matter per band:
  *   STATED   the average confidence the desk published for those sessions
@@ -583,7 +647,7 @@ function ConfidenceCalibration({ h }: { h: HistoryWire }) {
   const top = graded[0];
   return (
     <div className="panel">
-      <p className="p-head">Confidence calibration — what the desk&apos;s own confidence number was worth</p>
+      <p className="p-head">Confidence calibration — stated odds of a hit against the hit rate, every verdict</p>
       <div className="scrollx">
         <table className="plain">
           <thead>
@@ -669,17 +733,15 @@ function ConfidenceCalibration({ h }: { h: HistoryWire }) {
 
       <p className="muted" style={{ fontSize: 11, margin: "10px 0 0" }}>
         <strong className="muted">HOW TO READ THIS.</strong> FIND THE BAND MATCHING A LIVE CALL&apos;S CONFIDENCE AND
-        COMPARE HIT RATE WITH STATED. IF HIT RATE IS BELOW STATED, THE DESK IS OVER-PROMISING IN THAT BAND AND
-        THE NUMBER IS A DISPLAY QUANTITY, NOT A PROBABILITY. CALIBRATION IS THE ONLY COLUMN HERE THAT CAN
-        DISAGREE WITH THE DESK&apos;S OWN SCORE.
+        COMPARE HIT RATE WITH STATED. BELOW STATED MEANS THE DESK OVER-PROMISES IN THAT BAND; ABOVE MEANS IT
+        UNDER-PROMISES. CALIBRATION IS THE ONLY COLUMN HERE THAT CAN DISAGREE WITH THE DESK&apos;S OWN NUMBER.
       </p>
       <p className="faint" style={{ fontSize: 10.5, margin: "6px 0 0" }}>
         GRADED OUT-OF-SAMPLE: CONFIDENCE IS RECOMPUTED ON EACH FOLD&apos;S OWN FORECAST, NOT CARRIED OVER FROM
         THE FULL-SAMPLE FIT. `n/a` MEANS FEWER THAN {cc.minN} GENUINELY DIRECTIONAL CALLS IN THE BAND — THOSE
-        ROWS ARE PRINTED, NOT HIDDEN. ONLY DIRECTIONAL CALLS ARE GRADED: A FLAT CALL CARRIES A CONFIDENCE (THE
-        FORMULA FLOORS AT 0.45 × TAPE QUALITY) BUT &quot;WAS THE DIRECTION RIGHT&quot; IS NOT A QUESTION ABOUT
-        IT. CONFIDENCE IS BUILT FROM COVERAGE, STALE SHARE, FACTOR DISAGREEMENT AND DISTANCE PAST THE GATE — SO
-        A HIGH BAND MEANS A STRONG TAPE BEYOND THE GATE, NOT A PROOF OF ANYTHING.
+        ROWS ARE PRINTED, NOT HIDDEN. A GAP CALL IS A HIT WHEN THE OPEN LANDS ON ITS SIDE OF ±{h.band}%; A
+        STAND-ASIDE IS A HIT WHEN THE OPEN LANDS INSIDE IT. THE LOW BAND IS ALMOST ALL STAND-ASIDE SESSIONS,
+        WHOSE STATED ODDS UNDERSHOOT: FORECAST ERRORS BUNCH NEAR ZERO MORE TIGHTLY THAN A NORMAL CURVE ASSUMES.
       </p>
     </div>
   );

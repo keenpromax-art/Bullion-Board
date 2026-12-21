@@ -35,15 +35,16 @@ interface NewsResp {
 }
 
 // /api/opening — pre-open call card (module 109 engine, src/lib/opening.ts).
-// The engine returns a weight-normalised EDGE in [-1,+1] and a gated verdict,
-// not a +/-1 vote count. Both are surfaced; the gate is what decides the call.
+// The engine returns an expected gap (Σ β × each leg's move since the Nifty
+// close), a SCORE = 2·P(up)−1 in [-1,+1] and a verdict gated on the expected
+// gap. Each leg's detail is its pull on the gap, in %.
 interface OpeningLeg {
   key: string;
   short: string;
   group: string;
   chg: number | null;
   vote: number | null;
-  deadbanded: boolean;
+  contribution: number | null;
   stale: boolean;
 }
 interface OpeningScore {
@@ -107,7 +108,7 @@ export default function Home() {
     return rows.filter((r) => Math.abs(r.dayChgPct) >= 3).length;
   }, [breadth.data]);
 
-  // opening call (module 109): edge in [-1,+1] gated into a verdict by regime
+  // opening call (module 109): score = 2·P(up)−1; the verdict is gated on the expected gap
   const op = opening.data?.predict;
   const opVerdict = op?.verdict ?? "NO_DATA";
   const opColor =
@@ -237,7 +238,7 @@ export default function Home() {
                 {CALL_TEXT[opVerdict] ?? opVerdict}
               </div>
               <div className="dx-faint" style={{ fontSize: 9.5, marginTop: 6, letterSpacing: "0.06em" }}>
-                EDGE −1…+1 · {op?.legsUsed ?? 0}/{op?.legCount ?? 0} LEGS
+                SCORE = 2·P(UP)−1 · {op?.legsUsed ?? 0}/{op?.legCount ?? 0} LEGS
               </div>
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -252,11 +253,9 @@ export default function Home() {
                       ? "NO TAPE"
                       : l.stale
                         ? "STALE"
-                        : l.deadbanded
-                          ? "0"
-                          : l.vote === null || l.vote === undefined
-                            ? "—"
-                            : signed(l.vote, 2)
+                        : l.contribution === null || l.contribution === undefined
+                          ? "—"
+                          : `${signed(l.contribution, 2)}%`
                   }
                 />
               ))}
@@ -283,7 +282,7 @@ export default function Home() {
             </div>
           ) : opVerdict === "FLAT" ? (
             <div className="dx-note" style={{ color: "var(--dx-sub)" }}>
-              EDGE INSIDE THE GATE — A FLAT VERDICT MEANS NO POSITION.
+              EXPECTED GAP INSIDE THE GATE — A FLAT VERDICT MEANS NO POSITION.
             </div>
           ) : null}
           {!!opening.data.caveats?.length && (

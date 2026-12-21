@@ -1,34 +1,28 @@
 // Opening-desk prediction engine (module 109 / FNC PRE).
 // Pure math only — every fetch lives in /api/opening/*.
 //
-// MODEL: independent information FACTORS -> deadbanded, magnitude-weighted votes
-// -> weight-normalised EDGE in [-1,+1] -> regime-gated verdict + an EXPECTED
-// GAP forecast in percent and in index points.
+// MODEL: ten overnight legs, each read as its % MOVE SINCE NIFTY'S 15:30 IST
+// CLOSE -> capped at ±3% -> a fitted linear FORECAST of the opening gap in
+// percent -> a probability against the regime's measured forecast error ->
+// THE OPENING SCORE (2·P(up) − 1) and a gated verdict.
 //
-// Design rules, and the measurement behind each one. Every number in
-// `FITTED` / `MEASURED` below was produced by /api/opening/history over 494
-// Nifty sessions (2024-10-01 -> 2026-09-29) with a strictly zero-lookahead,
-// window-aware reconstruction, and re-verified walk-forward out-of-sample.
+// Design rules, and the measurement behind each one. Every constant below was
+// produced by /api/opening/history's zero-lookahead rebuild over 589 Nifty
+// sessions (2024-08-05 -> 2026-12-21) and checked walk-forward out of sample.
 //
-//   1. MAGNITUDE. A -3% overnight move and a -0.05% move are not the same vote.
-//   2. DEADBAND. Noise inside a per-leg deadband votes 0 instead of ±1.
-//   3. WINDOWS. A leg may only be read inside its market's own trading hours.
-//      STI opens 06:30 IST, N225 05:30, HSI 07:00 — the prior US close.
-//      Reading a shut market's "live" price is how a scorecard ends up
-//      measuring a model nobody runs.
-//   4. COVERAGE. A leg with no tape contributes nothing and LOWERS coverage.
-//      It is never replaced by a guess. Missing data renders as a caveat.
-//   5. FITTED WEIGHTS, SHRUNK. Leg weights are ridge-fitted against the
-//      realised gap and blended 30% back toward the hand prior, so a thin or
-//      noisy sample cannot swing what the desk publishes.
-//   6. GATING. |edge| below a regime-scaled threshold is FLAT = STAND ASIDE.
-//   7. MAGNITUDE, NOT JUST COLOUR. The forecast is `GAP_A + GAP_B * edge`.
-//      Out-of-sample that beat the unconditional base rate by 14% of RMSE,
-//      and the directional calls showed a +0.93% mean-gap spread (t = 6.9).
-//      A colour without a size is not a forecast.
-//   8. NO LOOKAHEAD. /api/opening/history rebuilds this engine from strictly
-//      prior prints only, so the accuracy figure describes THIS model.
-
+//   1. ONE CLOCK. The gap is the open against Nifty's own close, so every leg
+//      is measured from that same minute. Reading each market against its own
+//      previous close is what the previous engine did, and it is the single
+//      largest reason its forecast was weak (see PRE_OPEN_LEGS).
+//   2. SIZE, NOT JUST SIGN. The forecast is a weighted sum of the moves, in
+//      gap percent; the score is a probability derived from it.
+//   3. FITTED WEIGHTS, SIGN-CONSTRAINED. A leg keeps its economic sign or
+//      drops to zero; a fit is never allowed to make a weaker rupee bullish.
+//   4. COVERAGE. A leg with no tape is not a 0% move. It lowers coverage and
+//      widens the forecast's uncertainty; it is never replaced by a guess.
+//   5. GATING. |expected gap| below EGAP_MIN is FLAT = STAND ASIDE.
+//   6. NO LOOKAHEAD. The rebuild reads only 1h bars that had fully settled by
+//      09:00 IST, through the same functions the live route uses.
 export const IST_OFFSET_SEC = 19800;
 export const VIX_THRESHOLD = 15.0;
 
@@ -126,10 +120,17 @@ export function sessionPhase(d: Date = istNow()): SessionPhase {
  * the desk confidently naming a session that does not exist. A holiday morning
  * therefore reads as the next weekday, which is a defensible answer rather
  * than a fabricated one.
+ *
+ * Until today's 15:30 IST close the call is about TODAY: after the bell the
+ * desk shows the call as it was struck at 09:00, so the realised gap and the
+ * confirm model grade the call that was actually made. The next session's
+ * call only exists once Nifty has closed, because every leg is measured from
+ * that close.
  */
 export function predictedSessionDate(phase: SessionPhase, now: Date = istNow()): string {
-  const isToday = phase === "OVERNIGHT" || phase === "PRE_OPEN" || phase === "OPENING_WINDOW";
-  const d = new Date(now.getTime() + IST_OFFSET_SEC * 1000);
+  const isToday = phase !== "POST_CLOSE";
+  // `now` carries IST in its local fields (see istNow), so read those directly.
+  const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
   if (!isToday) d.setUTCDate(d.getUTCDate() + 1);
   // Roll off the weekend. At most two hops, so a Saturday rolls to Monday.
   for (let guard = 0; guard < 3; guard++) {
@@ -165,7 +166,7 @@ export function nearestSlot(hhmm: string = istHHMM()): string {
 
 // ---- Target markets -------------------------------------------------------
 // "Which market am I trying to see." The overnight information set is global
-// and shared — the same fifteen legs read the same way for every target. What
+// and shared — the same ten legs read the same way for every target. What
 // changes with the target is (a) whose OPENING GAP is being called, (b) whose
 // own tape, session clock and breadth are shown, and (c) whether the fitted
 // gap band and publish gate actually apply to that index.
@@ -287,24 +288,24 @@ export const OPENING_TARGETS: OpeningTarget[] = [
   {
     key: "SPX", label: "S&P 500", symbol: "^GSPC", venue: "NYSE", group: "GLOBAL",
     mode: "TAPE_CHECK", tz: "America/New_York", openHHMM: "09:30", closeHHMM: "16:00",
-    calibrated: false, alsoLeg: true,
-    profile: "THE US LARGE-CAP BENCHMARK AND THE SOURCE OF FIVE OF THIS ENGINE'S FIFTEEN LEGS (ES, SPX, NDX, DJI, VIX). IT IS NOT AN INDEPENDENT READ OF THE TAPE.",
+    calibrated: false, alsoLeg: false,
+    profile: "THE US LARGE-CAP BENCHMARK. THE ENGINE'S `ES` LEG IS ITS FUTURE, SO IT IS NOT AN INDEPENDENT READ OF THE OVERNIGHT TAPE.",
     instrument: "E-MINI S&P FUTURES (ES) FOR THE OVERNIGHT SESSION; CASH INDEX POSITIONS ARE A DIFFERENT MARKET WITH DIFFERENT HOURS.",
     read: "NO CALL IS PUBLISHED FOR THIS OPEN. THE US CASH OPEN IS ~19:00 IST (18:30 IST DURING US STANDARD TIME) AND THE LEGS THAT ARE ADMISSIBLE AT THAT MINUTE ARE NOT THE ONES READ AT 09:00 IST. WHAT IS SHOWN IS THIS MARKET'S OWN SESSION AND THE INDIAN-SESSION OVERNIGHT READ ATTACHED AS CONTEXT.",
   },
   {
     key: "NDX", label: "NASDAQ COMP", symbol: "^IXIC", venue: "NASDAQ", group: "GLOBAL",
     mode: "TAPE_CHECK", tz: "America/New_York", openHHMM: "09:30", closeHHMM: "16:00",
-    calibrated: false, alsoLeg: true,
-    profile: "THE NASDAQ COMPOSITE — THE SAME INSTRUMENT THE ENGINE READS AS ITS `NDX` LEG, ON THE SAME HOURS. SELECTING IT AS THE TARGET MEANS THE TAPE IS BEING GRADED AGAINST ITSELF.",
+    calibrated: false, alsoLeg: false,
+    profile: "THE NASDAQ COMPOSITE. NOT A LEG IN THE ENGINE — NASDAQ FUTURES WERE TESTED AND FITTED TO ZERO WEIGHT ONCE THE DOW AND S&P FUTURES WERE IN — BUT IT MOVES WITH THEM, SO THE OVERNIGHT READ IS NOT INDEPENDENT OF IT.",
     instrument: "E-MINI NASDAQ FUTURES (NQ).",
-    read: "NO CALL IS PUBLISHED FOR THIS OPEN. SEE THE TAPE-CHECK REASON ON THE S&P 500 SELECTION — IT IS IDENTICAL, AND THE CIRCULARITY IS TIGHTER HERE BECAUSE NQ IS ALSO A LEG.",
+    read: "NO CALL IS PUBLISHED FOR THIS OPEN. SEE THE TAPE-CHECK REASON ON THE S&P 500 SELECTION — IT IS IDENTICAL.",
   },
   {
     key: "DJI", label: "DOW JONES", symbol: "^DJI", venue: "NYSE", group: "GLOBAL",
     mode: "TAPE_CHECK", tz: "America/New_York", openHHMM: "09:30", closeHHMM: "16:00",
-    calibrated: false, alsoLeg: true,
-    profile: "30 US BLUE CHIPS, PRICE-WEIGHTED, AND THE ENGINE'S `DJI` LEG. THE VALUE/INDUSTRIAL READ ON THE OVERNIGHT TAPE, USUALLY THE HIGHEST-CORRELATED OF THE THREE US CASH LEGS.",
+    calibrated: false, alsoLeg: false,
+    profile: "30 US BLUE CHIPS, PRICE-WEIGHTED. ITS FUTURE IS THE ENGINE'S `YM` LEG — THE US INPUT THE FIT WEIGHTS MOST — SO THE OVERNIGHT READ IS LARGELY BUILT FROM IT.",
     instrument: "E-MINI DOW FUTURES (YM).",
     read: "NO CALL IS PUBLISHED FOR THIS OPEN. SEE THE TAPE-CHECK REASON ON THE S&P 500 SELECTION.",
   },
@@ -331,9 +332,9 @@ export const DEFAULT_TARGET_KEY = "NIFTY";
 /** Why each market group is offered on the terms it is offered. Rendered on the rail. */
 export const MARKET_GROUP_NOTE: Record<MarketGroup, string> = {
   INDIA:
-    "SAME BELL, SAME INDIA-VOL REGIME, SAME FIFTEEN OVERNIGHT LEGS — THE CALL IS PUBLISHED IN FULL. THE GAP BAND AND GATE WERE FITTED ON NIFTY 50 ALONE, SO EVERY OTHER INDEX HERE IS MARKED AS A TRANSFER.",
+    "SAME BELL, SAME INDIA-VOL REGIME, SAME TEN OVERNIGHT LEGS — THE CALL IS PUBLISHED IN FULL. THE BETAS, RESIDUAL BANDS AND GATE WERE FITTED ON NIFTY 50 ALONE, SO EVERY OTHER INDEX HERE IS MARKED AS A TRANSFER.",
   GLOBAL:
-    "NO CALL FOR ANOTHER VENUE'S OPEN: THE LEGS ARE READ AT 09:00 IST, THEIR BELLS ARE NOT, AND FIVE OF THESE INDICES ARE LEGS IN THE ENGINE ITSELF. YOU GET THE MARKET'S OWN SESSION WITH THE OVERNIGHT READ ATTACHED AS CONTEXT.",
+    "NO CALL FOR ANOTHER VENUE'S OPEN: THE LEGS ARE READ AT 09:00 IST, THEIR BELLS ARE NOT, AND THE ENGINE IS ITSELF BUILT FROM THESE MARKETS' FUTURES AND ASIAN SESSIONS. YOU GET THE MARKET'S OWN SESSION WITH THE OVERNIGHT READ ATTACHED AS CONTEXT.",
 };
 
 export function isTargetKey(k: string | null | undefined): boolean {
@@ -458,16 +459,16 @@ export function targetSession(t: OpeningTarget, now: Date = istNow()): TargetSes
 }
 
 // ---- Leg catalogue -------------------------------------------------------
-export type LegGroup = "FUTURES" | "ASIA" | "US CASH" | "FX" | "MACRO" | "VOL";
+export type LegGroup = "FUTURES" | "ASIA" | "FX" | "MACRO";
 
 /**
- * A leg's trading hours in IST minutes, or:
- *   null  — 24h instrument (futures, FX, DXY): always live
- *   []    — session already closed at the decision minute (US cash). Only the
- *           last COMPLETED daily close is admissible, never the forming one.
- * Otherwise the local session's [open, close] in IST.
+ * A leg's trading hours in IST minutes, or null for a 24h instrument (futures,
+ * FX, metals, oil). Used only to tell a leg that SHOULD be printing (and is
+ * therefore stale when its tick is old) from one whose market is simply shut.
+ * A shut market's move since the Nifty close is a genuine 0, not a gap: it has
+ * not traded since before 15:30 IST, so it has nothing new to say.
  */
-export type LegWindow = [number, number] | [] | null;
+export type LegWindow = [number, number] | null;
 
 export interface LegSpec {
   key: string;
@@ -475,177 +476,201 @@ export interface LegSpec {
   short: string;
   group: LegGroup;
   symbol: string;
-  /** Weight actually used by the engine — ridge-fitted, shrunk toward prior. */
+  /**
+   * The economic sign the fit is constrained to: +1 when a rise in this leg is
+   * good for the Indian open, -1 when it is bad (a weaker rupee, an oil bid).
+   * The fit may shrink a leg to 0, it may not flip it.
+   */
+  sign: 1 | -1;
+  /** Gap % per 1% move of this leg since the Nifty close. Signed. */
+  beta: number;
+  /** Share of the forecast's explained spread, |beta| x sd / sum. Sums to 1. */
   weight: number;
-  /** The hand prior the fit is shrunk toward. Published for audit. */
-  priorWeight: number;
-  /** % move at which the vote saturates toward ±1 (tanh scale). */
-  scale: number;
-  /** % move ignored entirely — below this the leg votes 0, not ±1. */
-  deadband: number;
-  /** Rising reading is bearish for Nifty (USD strength, oil bid, yields up). */
-  invert?: boolean;
+  /** Typical (1 sd) move of this leg between the Nifty close and 09:00 IST, %. */
+  sd: number;
   /** |move| beyond this is a feed/roll artefact, not information. */
   plausiblePct: number;
   /** IST trading hours; see LegWindow. */
   window: LegWindow;
-  /** Can the leg be reconstructed from strictly-prior daily bars alone? */
-  backtestable: boolean;
-  /** Measured Pearson r of the leg's signed reading against the realised gap. */
+  /** Measured Pearson r of the since-close move against the realised gap. */
   measuredR: number | null;
-  /** Measured sign agreement on genuinely directional gaps, %. */
+  /** Measured sign agreement (in the leg's own direction) on directional gaps, %. */
   measuredSign: number | null;
   /** Why this leg earns its weight. Rendered on the desk — no silent legs. */
   note: string;
 }
 
-// Weights are the ridge coefficients /api/opening/history re-measures on every
-// run (blended 30% back toward `priorWeight`), published here as constants so
-// the live route stays fast and deterministic. `measuredR` / `measuredSign` are
-// that same rebuild's per-leg diagnostic. Shipped weight and measured
-// correlation sit side by side on the leg build, so a leg that earns weight
-// without evidence is visible rather than buried.
+/**
+ * Every input is capped at ±3% before it is weighted. Measured walk-forward,
+ * the cap lifted the out-of-sample forecast correlation from 0.69 to 0.72:
+ * the handful of 4-16% prints in the sample (KOSPI, crude, Nikkei on crash
+ * days) carry the sign of the open but not its size.
+ */
+export const INPUT_CLIP = 3;
+
+/** Forecast intercept, gap %. Fitted with the betas below; deliberately ~0. */
+export const GAP_INTERCEPT = -0.013;
+
+// THE ENGINE, and why it replaced the previous one.
+//
+// The previous engine read every leg against ITS OWN previous close — ES vs the
+// 02:30 IST settlement, INR vs yesterday's daily bar — and turned each reading
+// into a deadbanded tanh vote that was then averaged. Two problems, both
+// measured on 589 Nifty sessions (2024-08-05 -> 2026-12-21):
+//
+//   1. WRONG CLOCK. The gap is the open against NIFTY'S 15:30 IST close, so the
+//      only new information is what moved AFTER 15:30 IST. Re-reading ES from
+//      its 02:30 settlement drops the 15:30-02:30 half of the US move and
+//      double-counts the part Nifty already priced while it was open. Aligned
+//      to the Nifty close, the same ES print goes from r = 0.37 to r = 0.60
+//      against the gap, and USD/INR from -0.31 to -0.54.
+//   2. THE VOTE THREW AWAY THE SIZE. A tanh-saturated, weight-averaged vote is
+//      a direction score; the gap is a size. A linear forecast on the raw
+//      moves keeps the magnitude the votes discarded.
+//
+// So each leg is now its % move since 15:30 IST on the previous Nifty session,
+// capped at ±INPUT_CLIP, and the forecast is
+//
+//     expected gap % = GAP_INTERCEPT + Σ beta_k × move_k
+//
+// with the betas from a sign-constrained ridge fit (each leg keeps its economic
+// sign or drops to 0). Walk-forward out of sample — refitted every 20 sessions,
+// each block scored only on strictly later sessions — on 354 sessions
+// (2025-07-15 -> 2026-12-21), against the previous engine on the SAME sessions:
+//
+//                         previous     this engine
+//   r (forecast, gap)       0.58          0.72
+//   RMSE gain vs base      12.4%         30.9%
+//   Brier, P(gap up)       0.208         0.186
+//   calls at its gate        50           122
+//   direction hit rate     93.6%         94.0%   (calls whose open was not flat)
+//
+// i.e. the same hit rate on 2.4x as many published calls, and a gap size that
+// is worth reading. The previous engine's numbers are its SHIPPED constants,
+// which were themselves fitted on part of that window, so the comparison
+// flatters it. /api/opening/history re-runs this comparison on every rebuild.
+//
+// LEGS THAT WERE TESTED AND CUT: NQ, the US cash closes (SPX/NDX/DJI), the US
+// 10-year, US VIX, the dollar index, Taiwan and Shanghai. Every one of them
+// was fitted to zero weight once ES/YM, Asia and the rupee were in — they
+// carry the same information later or noisier. They stay out rather than ride
+// along at a weight of 0.000 with a hopeful note.
 export const PRE_OPEN_LEGS: LegSpec[] = [
   {
-    key: "ES", label: "E-MINI S&P — OVERNIGHT", short: "ES", group: "FUTURES",
-    symbol: "ES=F", weight: 0.118, priorWeight: 1.30, scale: 0.45, deadband: 0.10,
-    plausiblePct: 9, window: null, backtestable: true, measuredR: 0.419, measuredSign: 76.3,
-    note: "TRADES ~23H. ON ITS OWN IT IS THE WEAKEST FACTOR IN THE ENGINE — IT EARNS ITS PLACE BY REDUCING THE NOISE IN THE OTHER LEGS' READ, NOT BY BEING RIGHT.",
+    key: "ES", label: "E-MINI S&P — SINCE NIFTY CLOSE", short: "ES", group: "FUTURES",
+    symbol: "ES=F", sign: 1, beta: 0.0331, weight: 0.042, sd: 0.866,
+    plausiblePct: 9, window: null, measuredR: 0.603, measuredSign: 73.7,
+    note: "TRADES ~23H, SO IT SEES THE WHOLE US SESSION THAT HAPPENED WHILE INDIA WAS SHUT. MOST OF ITS INFORMATION IS ALSO IN YM, WHICH TAKES THE WEIGHT.",
   },
   {
-    key: "NQ", label: "E-MINI NASDAQ — OVERNIGHT", short: "NQ", group: "FUTURES",
-    symbol: "NQ=F", weight: 0.099, priorWeight: 1.15, scale: 0.60, deadband: 0.12,
-    plausiblePct: 12, window: null, backtestable: true, measuredR: 0.363, measuredSign: 72.0,
-    note: "LIVE THROUGH THE IST MORNING — TECH-HEAVY NIFTY PROXY. 0.96 CORRELATED WITH ES.",
+    key: "YM", label: "E-MINI DOW — SINCE NIFTY CLOSE", short: "YM", group: "FUTURES",
+    symbol: "YM=F", sign: 1, beta: 0.1301, weight: 0.162, sd: 0.846,
+    plausiblePct: 9, window: null, measuredR: 0.603, measuredSign: 76.6,
+    note: "THE US LEG THE FIT KEEPS. BEST SIGN AGREEMENT OF ANY SINGLE INPUT, 76.6% ON DIRECTIONAL GAPS.",
   },
   {
-    key: "YM", label: "E-MINI DOW — OVERNIGHT", short: "YM", group: "FUTURES",
-    symbol: "YM=F", weight: 0.116, priorWeight: 0.85, scale: 0.40, deadband: 0.10,
-    plausiblePct: 9, window: null, backtestable: true, measuredR: 0.419, measuredSign: 75.0,
-    note: "VALUE / INDUSTRIAL READ ON THE OVERNIGHT TAPE.",
+    key: "N225", label: "NIKKEI 225 — SINCE NIFTY CLOSE", short: "N225", group: "ASIA",
+    symbol: "^N225", sign: 1, beta: 0.0374, weight: 0.075, sd: 1.358,
+    plausiblePct: 9, window: [330, 720],
+    measuredR: 0.499, measuredSign: 66.0,
+    note: "OPENS 05:30 IST. ITS MORNING SESSION IS THE FIRST ASIAN VERDICT ON THE US NIGHT.",
   },
   {
-    key: "N225", label: "NIKKEI 225 — ASIA OPEN", short: "N225", group: "ASIA",
-    symbol: "^N225", weight: 0.074, priorWeight: 0.90, scale: 0.80, deadband: 0.25,
-    plausiblePct: 9, window: [330, 720], backtestable: true, measuredR: 0.245, measuredSign: 64.3,
-    note: "OPENS 05:30 IST — THE ASIA LEAD, AND THE LEG THE OLD BACKTEST COULD NOT SEE AT ALL.",
+    key: "HSI", label: "HANG SENG — SINCE NIFTY CLOSE", short: "HSI", group: "ASIA",
+    symbol: "^HSI", sign: 1, beta: 0.0392, weight: 0.065, sd: 1.122,
+    plausiblePct: 12, window: [420, 810], measuredR: 0.442, measuredSign: 66.2,
+    note: "OPENS 07:00 IST — THE CHINA-RISK LEAD.",
   },
   {
-    key: "HSI", label: "HANG SENG — ASIA OPEN", short: "HSI", group: "ASIA",
-    symbol: "^HSI", weight: 0.075, priorWeight: 0.70, scale: 0.90, deadband: 0.30,
-    plausiblePct: 12, window: [420, 810], backtestable: true, measuredR: 0.220, measuredSign: 62.0,
-    note: "OPENS 07:00 IST — CHINA SENSITIVITY LEAD, READ LIVE.",
+    key: "STI", label: "STRAITS TIMES — SINCE NIFTY CLOSE", short: "STI", group: "ASIA",
+    symbol: "^STI", sign: 1, beta: 0.0525, weight: 0.051, sd: 0.662,
+    plausiblePct: 6, window: [390, 870], measuredR: 0.469, measuredSign: 66.2,
+    note: "OPENS 06:30 IST. LOW-VOLATILITY, SO A SMALL MOVE HERE IS A LARGER STATEMENT THAN THE SAME MOVE IN HSI.",
   },
   {
-    key: "STI", label: "STRAITS TIMES — ASIA", short: "STI", group: "ASIA",
-    symbol: "^STI", weight: 0.052, priorWeight: 0.45, scale: 0.50, deadband: 0.20,
-    plausiblePct: 6, window: [390, 870], backtestable: true, measuredR: 0.203, measuredSign: 57.9,
-    note: "OPENS 06:30 IST, NOT 09:00 — SINGAPORE IS THE FIRST ASIA LEG THAT TRADES.",
+    key: "AXJO", label: "ASX 200 — SINCE NIFTY CLOSE", short: "ASX", group: "ASIA",
+    symbol: "^AXJO", sign: 1, beta: 0.1561, weight: 0.169, sd: 0.738,
+    plausiblePct: 8, window: [270, 690], measuredR: 0.581, measuredSign: 68.6,
+    note: "OPENS 04:30-05:30 IST, THE EARLIEST CASH MARKET OF THE INDIAN NIGHT. THE STRONGEST ASIAN LEG ALONE (r 0.58) AND THE LARGEST EQUITY WEIGHT IN THE FIT.",
   },
   {
-    key: "SPX", label: "S&P 500 — PRIOR CASH CLOSE", short: "SPX", group: "US CASH",
-    symbol: "^GSPC", weight: 0.061, priorWeight: 0.85, scale: 0.70, deadband: 0.25,
-    plausiblePct: 12, window: [], backtestable: true, measuredR: 0.348, measuredSign: 70.0,
-    note: "CLOSED ~02:30 IST. THE LAST COMPLETED US SESSION IS THE FRESHEST US PRINT AVAILABLE.",
+    key: "KS11", label: "KOSPI — SINCE NIFTY CLOSE", short: "KOSPI", group: "ASIA",
+    symbol: "^KS11", sign: 1, beta: 0.0037, weight: 0.009, sd: 1.554,
+    plausiblePct: 12, window: [330, 720], measuredR: 0.389, measuredSign: 66.8,
+    note: "OPENS 05:30 IST. SMALL WEIGHT — MOST OF WHAT IT SAYS NIKKEI SAID FIRST.",
   },
   {
-    key: "NDX", label: "NASDAQ — PRIOR CASH CLOSE", short: "NDX", group: "US CASH",
-    symbol: "^IXIC", weight: 0.052, priorWeight: 0.70, scale: 0.90, deadband: 0.30,
-    plausiblePct: 12, window: [], backtestable: true, measuredR: 0.316, measuredSign: 69.7,
-    note: "CLOSED ~02:30 IST — LAST COMPLETED US SESSION.",
+    key: "USDINR", label: "USD/INR — SINCE NIFTY CLOSE", short: "INR", group: "FX",
+    symbol: "INR=X", sign: -1, beta: -1.3685, weight: 0.297, sd: 0.148,
+    plausiblePct: 3, window: null, measuredR: -0.542, measuredSign: 59.0,
+    note: "THE LARGEST WEIGHT IN THE ENGINE. A RUPEE THAT WEAKENED OVERNIGHT IS FOREIGN MONEY LEAVING BEFORE THE BELL; IT CARRIES FLOW THE OVERSEAS EQUITY LEGS DO NOT. A RISE (WEAKER RUPEE) IS BEARISH.",
   },
   {
-    key: "DJI", label: "DOW — PRIOR CASH CLOSE", short: "DJI", group: "US CASH",
-    symbol: "^DJI", weight: 0.071, priorWeight: 0.45, scale: 0.50, deadband: 0.20,
-    plausiblePct: 12, window: [], backtestable: true, measuredR: 0.368, measuredSign: 70.7,
-    note: "CLOSED ~02:30 IST — THE HIGHEST CORRELATION OF THE US CASH SET.",
+    key: "GOLD", label: "GOLD — SINCE NIFTY CLOSE", short: "AU", group: "MACRO",
+    symbol: "GC=F", sign: 1, beta: 0.0213, weight: 0.036, sd: 1.145,
+    plausiblePct: 8, window: null, measuredR: 0.299, measuredSign: 61.2,
+    note: "GOLD UP ALONGSIDE EQUITIES = A WEAKER DOLLAR. MEASURED POSITIVE, NOT A HAVEN SIGNAL HERE.",
   },
   {
-    key: "USDINR", label: "USD/INR — OVERNIGHT", short: "INR", group: "FX",
-    symbol: "INR=X", weight: 0.060, priorWeight: 0.55, scale: 0.25, deadband: 0.08,
-    invert: true, plausiblePct: 3, window: null, backtestable: true, measuredR: 0.165, measuredSign: 52.3,
-    note: "LIVE INR WEAKNESS HITS THE IMPORT-HEAVY INDEX. INVERTED. NEARLY UNCORRELATED WITH EVERY OTHER LEG.",
+    key: "CRUDE", label: "WTI CRUDE — SINCE NIFTY CLOSE", short: "OIL", group: "MACRO",
+    symbol: "CL=F", sign: -1, beta: -0.0387, weight: 0.096, sd: 1.683,
+    plausiblePct: 12, window: null, measuredR: -0.322, measuredSign: 58.0,
+    note: "INDIA IMPORTS ITS OIL: A CRUDE SPIKE IS AN INFLATION AND MARGIN HIT. A RISE IS BEARISH.",
   },
-  {
-    key: "CRUDE", label: "WTI CRUDE — OVERNIGHT", short: "OIL", group: "MACRO",
-    symbol: "CL=F", weight: 0.049, priorWeight: 0, scale: 2.50, deadband: 0.90,
-    invert: true, plausiblePct: 12, window: null, backtestable: true, measuredR: 0.218, measuredSign: 56.0,
-    note: "AN OIL SPIKE IS AN INFLATION-AND-MARGIN HIT. INVERTED. WEAKLY CORRELATED WITH THE US TAPE.",
-  },
-  {
-    key: "GOLD", label: "GOLD — OVERNIGHT", short: "AU", group: "MACRO",
-    symbol: "GC=F", weight: 0.054, priorWeight: 0, scale: 1.00, deadband: 0.40,
-    plausiblePct: 8, window: null, backtestable: true, measuredR: 0.210, measuredSign: 59.0,
-    note: "GOLD RISING ALONGSIDE EQUITIES = USD WEAKNESS / DEBASEMENT. NOT INVERTED — MEASURED POSITIVE.",
-  },
-  {
-    key: "DXY", label: "DOLLAR INDEX — OVERNIGHT", short: "DXY", group: "MACRO",
-    symbol: "DX-Y.NYB", weight: 0.056, priorWeight: 0, scale: 0.40, deadband: 0.12,
-    invert: true, plausiblePct: 3, window: null, backtestable: true, measuredR: 0.233, measuredSign: 60.0,
-    note: "A STRONG DOLLAR DRAINS EM FLOW. INVERTED.",
-  },
-  {
-    key: "UST10Y", label: "US 10-YEAR YIELD — PRIOR CLOSE", short: "UST", group: "MACRO",
-    symbol: "^TNX", weight: 0.014, priorWeight: 0, scale: 1.60, deadband: 0.60,
-    invert: true, plausiblePct: 6, window: [], backtestable: true, measuredR: 0.120, measuredSign: 50.3,
-    note: "YIELDS UP = GLOBAL TIGHTENING = EM PAIN. INVERTED. THE SMALLEST WEIGHT IN THE ENGINE — 50.3% SIGN AGREEMENT IS BARELY A COIN, AND IT IS PRICED LIKE IT.",
-  },
-  {
-    key: "USVIX", label: "VIX — PRIOR US SESSION", short: "VIX", group: "VOL",
-    symbol: "^VIX", weight: 0.047, priorWeight: 0, scale: 9.00, deadband: 3.00,
-    invert: true, plausiblePct: 60, window: [], backtestable: true, measuredR: 0.369, measuredSign: 68.9,
-    note: "A US VOL SPIKE IS A NIFTY GAP DOWNSIDE SIGNAL. INVERTED. THE STRONGEST LEG BY SIGN AGREEMENT.",
-  },
-  // A DOMESTIC MEAN-REVERSION LEG WAS SPECIFIED AND THEN CUT. Feeding Nifty's
-  // own prior gap in as a leg is a tempting story, and it does not survive
-  // contact with the tape: over 493 reconstructed sessions its ridge
-  // coefficient collapsed to ~0.001 against every other leg's 0.01-0.12, and
-  // its sign agreement on directional gaps was 41.7% — WORSE THAN A COIN. A
-  // leg that fails that test is deleted, not kept with a small weight and an
-  // optimistic note. It stays documented here so the idea is not silently
-  // re-added by the next person who likes overnight mean reversion.
 ];
 
 export const LEG_BY_KEY: Record<string, LegSpec> = Object.fromEntries(
   PRE_OPEN_LEGS.map((l) => [l.key, l])
 );
 
-// ---- Factor map ----------------------------------------------------------
-// Six of the legs are one US-equity bet seen six times (ES/NQ/YM correlate
-// 0.85-0.96; SPX/NDX/DJI 0.75-0.96). The vote average already divides that
-// duplication out, and ridge shrinkage removes what is left, so grouping is
-// here for INTERPRETABILITY — it lets the desk show which factor the call
-// actually came from — not for accuracy. That distinction is stated on the
-// desk rather than claimed here.
-export const LEG_GROUPS: LegGroup[] = ["FUTURES", "ASIA", "US CASH", "FX", "MACRO", "VOL"];
+export const LEG_GROUPS: LegGroup[] = ["FUTURES", "ASIA", "FX", "MACRO"];
 
 /** Is this leg's market supposed to be printing at `nowMin` IST? */
 export function shouldBeLive(spec: LegSpec, nowMin: number): boolean {
   if (spec.window === null) return true;
-  if (spec.window.length === 0) return false;
   const [open, close] = spec.window;
   return nowMin >= open && nowMin < close;
 }
 
+// ---- Reading a leg: its move since the Nifty close -----------------------
+/** One settled 1h bar: [ts, ts + 3600) closed at `close`. */
+export interface HourPrint { ts: number; close: number }
+
+export const HOUR_S = 3600;
+/** Nifty's cash close, the reference every leg is measured from. */
+export const NIFTY_CLOSE_HHMM = "15:30";
+
 /**
- * The reading a leg is ENTITLED to at the decision minute. One definition,
- * shared by the live route and the backfill — the previous build let the two
- * disagree, which is how a scorecard ends up grading a model nobody runs.
- *   LIVE      — market is open: last completed hourly print vs the prior close
- *   PRIOR     — market shut: the last completed session's close-to-close move
+ * Close of the last 1h bar that had fully settled by `at` (unix s), and when it
+ * settled. Yahoo stamps a bar at its START, so a bar stamped t is only readable
+ * from t + 1h. The live route and the rebuild read through this one function,
+ * which is what keeps the scorecard grading the model the desk actually runs.
  */
-export function readMode(spec: LegSpec, nowMin: number): "LIVE" | "PRIOR" {
-  return shouldBeLive(spec, nowMin) ? "LIVE" : "PRIOR";
+export function settledClose(bars: HourPrint[], at: number): { close: number; at: number } | null {
+  let lo = 0, hi = bars.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid]!.ts + HOUR_S <= at) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans < 0 ? null : { close: bars[ans]!.close, at: bars[ans]!.ts + HOUR_S };
 }
 
-export const GROUP_WHY: Record<LegGroup, string> = {
-  FUTURES: "OVERNIGHT REPRICING — 24H, LIVE AT THE BELL. WEAKEST FACTOR ALONE; EARNS ITS PLACE BY DENOISING THE OTHERS",
-  ASIA: "LIVE ASIAN SESSION LEAD — PRINTS BEFORE THE BELL. THE STRONGEST FACTOR ALONE",
-  "US CASH": "LAST COMPLETED US SESSION — CLOSED ~02:30 IST. HIGHEST-GAINING FACTOR ALONE",
-  FX: "RUPEE STRENGTH VS THE IMPORT-HEAVY INDEX — NEARLY UNCORRELATED WITH EVERYTHING ELSE",
-  MACRO: "OIL / GOLD / DOLLAR / YIELDS — THE INFLATION AND DOLLAR LEG",
-  VOL: "OVERSEAS RISK-PRICING — THE BEST SINGLE LEG BY SIGN AGREEMENT",
-};
+/**
+ * The leg's % move between the Nifty close (`refAt`) and the decision minute.
+ * `live` is the instrument's own last tick; when it is given it is the decision
+ * price, otherwise the last bar settled by `decisionAt` is.
+ */
+export function sinceCloseMove(
+  bars: HourPrint[],
+  refAt: number,
+  decisionAt: number,
+  live?: { price: number; at: number } | null
+): { chg: number | null; last: number | null; ref: number | null; at: number | null } {
+  const ref = settledClose(bars, refAt);
+  const now = live && live.at <= decisionAt + 60 && live.at > refAt ? { close: live.price, at: live.at } : settledClose(bars, decisionAt);
+  if (!ref || !now) return { chg: null, last: now?.close ?? null, ref: ref?.close ?? null, at: now?.at ?? null };
+  return { chg: pctChange(now.close, ref.close), last: now.close, ref: ref.close, at: now.at };
+}
 
 // ---- Vote math -----------------------------------------------------------
 export interface LegVote {
@@ -654,47 +679,35 @@ export interface LegVote {
   short: string;
   group: LegGroup;
   symbol: string;
-  /** % move the vote was computed from. null = no usable tape. */
+  /** % move since the Nifty close. null = no usable tape. */
   chg: number | null;
   last: number | null;
-  /** Signed, deadbanded, tanh-saturating vote in [-1,+1]. null = absent. */
+  /** tanh(contribution ÷ FLAT_BAND_PCT): the leg's pull, for display, in [-1,+1]. */
   vote: number | null;
+  /** The fitted beta this reading was weighted by. */
+  beta: number;
   weight: number;
   /** weight actually applied, after the stale discount. */
   applied: number;
-  /** weight * vote, 0 when the leg has no tape. */
+  /** Gap % this leg adds to the forecast: beta × capped move (× stale discount). */
   contribution: number;
+  /** |move| hit the ±INPUT_CLIP cap. */
   saturated: boolean;
-  deadbanded: boolean;
   stale: boolean;
   /** |move| past the leg's plausibility band — a roll or feed artefact. */
   tail: boolean;
-  /** The leg's market was shut at the decision minute; prior close used. */
+  /** The leg's market is shut at the decision minute; its move is a genuine 0. */
   priorOnly: boolean;
   barDate: string | null;
-  backtestable: boolean;
   measuredR: number | null;
   note: string;
 }
 
 /**
- * Deadbanded saturating vote. Inside the deadband the leg abstains (0); past
- * it the vote ramps through tanh so magnitude matters and influence saturates.
- */
-export function legVote(chg: number | null, spec: LegSpec): number | null {
-  if (chg === null || !isFinite(chg)) return null;
-  const signed = spec.invert ? -chg : chg;
-  const a = Math.abs(signed);
-  if (a <= spec.deadband) return 0;
-  const span = Math.max(spec.scale - spec.deadband, 1e-6);
-  return Math.sign(signed) * Math.tanh((a - spec.deadband) / span);
-}
-
-/**
  * A stale tape is not the same as a missing one and not the same as a live
- * one. Counting it at full weight (which the previous build did, while its own
- * comment claimed otherwise) is how a dead feed becomes a confident call.
- * A stale leg keeps its vote at a quarter weight and is flagged.
+ * one. A leg that should be printing but whose last print is old keeps a
+ * quarter of its pull, and the other three quarters are added back to the
+ * forecast's uncertainty instead of being treated as known.
  */
 export const STALE_DISCOUNT = 0.25;
 
@@ -706,28 +719,31 @@ export function buildLegVote(
     barDate?: string | null;
     stale?: boolean;
     priorOnly?: boolean;
-  }
+  },
+  /** Override for the walk-forward rebuild; the live route uses the shipped beta. */
+  beta: number = spec.beta
 ): LegVote {
   const raw = input.chg !== null && isFinite(input.chg) ? input.chg : null;
   // Past the plausibility band the print is a roll or a bad tick, not news.
   const tail = raw !== null && Math.abs(raw) > spec.plausiblePct;
   const chg = tail ? null : raw;
-  const vote = legVote(chg, spec);
-  const a = chg === null ? 0 : Math.abs(spec.invert ? -chg : chg);
+  const x = chg === null ? 0 : Math.max(-INPUT_CLIP, Math.min(INPUT_CLIP, chg));
   const stale = !!input.stale && chg !== null;
-  const applied = vote === null ? 0 : spec.weight * (stale ? STALE_DISCOUNT : 1);
+  const f = stale ? STALE_DISCOUNT : 1;
+  const contribution = chg === null ? 0 : beta * x * f;
   return {
     key: spec.key, label: spec.label, short: spec.short, group: spec.group, symbol: spec.symbol,
     chg, last: input.last ?? null,
-    vote, weight: spec.weight, applied,
-    contribution: vote === null ? 0 : applied * vote,
-    saturated: a >= spec.scale,
-    deadbanded: chg !== null && a <= spec.deadband,
+    vote: chg === null ? null : round3(Math.tanh(contribution / FLAT_BAND_PCT)),
+    beta,
+    weight: spec.weight,
+    applied: chg === null ? 0 : spec.weight * f,
+    contribution,
+    saturated: chg !== null && Math.abs(chg) >= INPUT_CLIP,
     stale,
     tail,
     priorOnly: !!input.priorOnly,
     barDate: input.barDate ?? null,
-    backtestable: spec.backtestable,
     measuredR: spec.measuredR,
     note: spec.note,
   };
@@ -740,42 +756,14 @@ export type Regime = "CALM" | "NORMAL" | "STRESS";
 export const REGIME_BANDS: Record<Exclude<Regime, "NORMAL">, number> = { CALM: 13, STRESS: 18 };
 
 /**
- * The regime's measured out-of-sample performance. Shown next to the band
- * coefficients, NOT used to scale the gate — see EGAP_MIN below.
+ * THE PUBLISH GATE — in forecast percent. A call is published only when the
+ * expected gap is at least ±0.30%, i.e. 2x the ±0.15% band inside which an open
+ * is graded flat. Walk-forward, that gate published 122 directional calls on
+ * 354 sessions at a 94.0% hit rate (on the 100 whose open was not flat); 0.25%
+ * bought 28 more calls at 91.5%, 0.35% gave up 24 for 95.1%. The full curve is published on the scorecard because
+ * the right point depends on the reader's costs.
  */
-export const REGIME_MEASURED: Record<Regime, { deltaPts: number; spreadPct: number; n: number }> = {
-  CALM: { deltaPts: 20.3, spreadPct: 0.326, n: 59 },
-  NORMAL: { deltaPts: 36.0, spreadPct: 1.107, n: 50 },
-  STRESS: { deltaPts: 32.3, spreadPct: 1.374, n: 31 },
-};
-
-/**
- * THE PUBLISH GATE — expressed in forecast points, not edge units.
- *
- * The previous gate was `|edge| >= 0.30 * REGIME_MULT[regime]`, i.e. a fixed
- * number of edge units scaled by a hand-set multiplier. That was wrong twice
- * over:
- *
- *   1. THE SAME EDGE IS NOT THE SAME FORECAST IN EACH BAND. The band slope is
- *      0.43 in calm tape and 0.59 otherwise, so 0.30 edge is a 0.13% expected
- *      gap in one and a 0.18% in the other. Gating in edge units publishes
- *      "GAP UP" for forecasts that differ by 40% in size.
- *   2. THE REGIME MULTIPLIER WAS REDUNDANT. Banding the slope by regime
- *      already conditions the forecast on regime; stacking a multiplier on top
- *      double-counted it. Measured on top of an expected-gap gate it changed
- *      nothing (precision 93.7% either way) while costing 24 calls.
- *
- * Gating on the forecast instead makes the gate and the forecast share units,
- * which is also the only way the published "stand aside" boundary means the same
- * thing as the published gap. At matched call count it is strictly better:
- * 162 calls at 94.1% precision versus 165 calls at 92.8% for the edge gate.
- *
- * 0.25% is ~1.7x the ±0.15% no-edge band — "only publish when we expect a gap
- * at least 1.7x the size of a gap we call flat". The full precision/coverage
- * trade-off is published as an operating curve, because the right point on it
- * depends on the reader's costs, which the desk does not know.
- */
-export const EGAP_MIN = 0.25;
+export const EGAP_MIN = 0.30;
 
 export function vixRegime(vix: number | null | undefined): Regime | null {
   if (vix === null || vix === undefined || !isFinite(vix)) return null;
@@ -787,48 +775,31 @@ export function vixCondition(vix: number | null): "VOLATILE" | "STABLE" | null {
   return vix > VIX_THRESHOLD ? "VOLATILE" : "STABLE";
 }
 
-// ---- Gating + the magnitude forecast -------------------------------------
+// ---- Gating + the forecast -----------------------------------------------
 /** Below this share of total leg weight the model refuses to call direction. */
 export const COVERAGE_MIN = 0.42;
-/** Share of total weight that would be stale if every live leg went stale. */
+/** Share of the reporting weight that is stale before confidence is flagged. */
 export const STALE_SHARE_WARN = 0.34;
 
 /**
- * The forecast. `expected gap % = BAND.intercept + BAND.slope * edge`.
- *
- * WHY TWO BANDS AND NOT ONE. The gap distribution is heteroskedastic in
- * India VIX, and the effect is large: mean |gap| runs 0.27% / 0.35% / 0.67%
- * and the forecast residual runs 0.33% / 0.47% / 0.80% across CALM / NORMAL /
- * STRESS. A single slope therefore mis-states every call by regime. Measured
- * walk-forward over 737 sessions, splitting on CALM alone cut RMSE gain from
- * 15.6% to 16.3% with the Brier score unchanged.
- *
- * WHY NOT THREE. A third STRESS band bought another 0.5 points of RMSE but
- * cost 0.002 of Brier, and its intercept was estimated from five folds with a
- * range of +0.086% to +0.266% — an unstable number that would imply a large
- * built-in upward gap bias in stressed tape. That is the kind of constant the
- * data-honesty rule exists to prevent, so the third band was refused.
- *
- * WHY THE MEDIAN FOLD VALUE AND NOT THE IN-SAMPLE FIT. The in-sample slope on
- * this sample is ~1.03; the walk-forward fold medians are 0.43 and 0.59.
- * Shipping the in-sample number would overstate every call by more than half.
- * The bands below are the medians of ten 60-session folds, each fitted only on
- * its own strictly-earlier training window; /api/opening/history re-measures
- * them on every run and flags any drift past 20%.
+ * The forecast's residual — what it cannot explain — measured OUT OF SAMPLE,
+ * by India VIX regime. The gap is heteroskedastic: the same forecast is a far
+ * less certain number in a nervous tape, so every probability on the desk is
+ * struck against the residual of the regime it was made in. NORMAL and STRESS
+ * share one band; split three ways the STRESS band rested on too few sessions
+ * to publish.
  */
 export interface GapBand {
   key: string;
   label: string;
-  slope: number;
-  intercept: number;
+  /** Out-of-sample sd of (gap − forecast), %. */
   residSd: number;
-  /** Folds the band was estimated from, and the slope range they spanned. */
-  folds: number;
-  slopeRange: [number, number];
+  /** Out-of-sample sessions the residual was measured on. */
+  n: number;
 }
 export const GAP_BANDS: GapBand[] = [
-  { key: "CALM", label: "INDIA VIX < 13", slope: 0.43, intercept: 0.03, residSd: 0.36, folds: 10, slopeRange: [0.37, 0.55] },
-  { key: "REST", label: "INDIA VIX ≥ 13", slope: 0.59, intercept: 0.04, residSd: 0.49, folds: 10, slopeRange: [0.51, 0.80] },
+  { key: "CALM", label: "INDIA VIX < 13", residSd: 0.306, n: 186 },
+  { key: "REST", label: "INDIA VIX ≥ 13", residSd: 0.529, n: 163 },
 ];
 
 /** The band a regime reads from. STRESS and NORMAL share the wider band. */
@@ -841,87 +812,84 @@ export function gapBandByKey(key: string): GapBand {
   return GAP_BANDS.find((b) => b.key === key) ?? GAP_BANDS[1]!;
 }
 
-/**
- * Backwards-compatible scalars for the default (non-CALM) band. `expectedGap`
- * below is the function both routes call; these exist only so a reader has the
- * headline numbers without unpicking the band table.
- */
-export const GAP_A = GAP_BANDS[1]!.intercept;
-export const GAP_B = GAP_BANDS[1]!.slope;
-export const GAP_RESID_SD = GAP_BANDS[1]!.residSd;
-
-/** Provenance for the fitted constants, printed on the scorecard. */
+/** Provenance for the fitted constants, printed on the desk and the scorecard. */
 export const MODEL_PROVENANCE = {
-  sample: "2023-10-04 -> 2026-09-29",
-  sessions: 738,
-  method: "WINDOW-AWARE ZERO-LOOKAHEAD REBUILD, RIDGE-FIT WEIGHTS SHRUNK 30% TOWARD THE HAND PRIOR",
-  validation: "WALK-FORWARD OUT-OF-SAMPLE, 10 FOLDS OF 60 SESSIONS AFTER A 240-SESSION WARM-UP, EACH FOLD SCORED ONLY ON STRICTLY LATER SESSIONS",
-  slopeRange: [0.37, 0.43, 0.80] as [number, number, number],
-  oosSignAgreement: 90.2,
-  oosBenchmark: 65.9,
-  oosPrecision: 93.3,
-  oosSpreadPct: 1.00,
-  oosBrier: 0.192,
-  oosRmseGainPct: 12.8,
-  /**
-   * The result that justifies keeping fifteen correlated legs: the ensemble's
-   * edge is VARIANCE REDUCTION, not better direction. Gated and walk-forward,
-   * the full composite more than doubles the RMSE gain of the best single leg
-   * (16.8% vs 7.8% for VIX alone) and cuts the Brier score from 0.211 to 0.185.
-   * Removing every leg whose sign agreement is under 58% makes it WORSE
-   * (15.0%), because a weakly-informative independent reading still cancels
-   * noise when it is averaged in. No single leg claims to predict the gap
-   * alone — and neither does the composite.
-   */
+  sample: "2024-08-05 -> 2026-12-21",
+  sessions: 589,
+  method: "EACH LEG'S % MOVE SINCE THE 15:30 IST NIFTY CLOSE, CAPPED AT ±3%, WEIGHTED BY A SIGN-CONSTRAINED RIDGE FIT AGAINST THE REALISED OPENING GAP",
+  validation: "WALK-FORWARD OUT-OF-SAMPLE: REFIT EVERY 20 SESSIONS AFTER A 240-SESSION WARM-UP, EACH BLOCK SCORED ONLY ON STRICTLY LATER SESSIONS — 354 SCORED SESSIONS (2025-07-15 ON)",
+  oosSessions: 354,
+  oosCorr: 0.72,
+  /** Hit rate on the published calls whose open was not itself flat (oosDirN of oosCalls). */
+  oosSignAgreement: 94.0,
+  oosCalls: 122,
+  oosDirN: 100,
+  /** Share of those same sessions that opened in the majority direction — the always-call benchmark. */
+  oosBenchmark: 54.0,
+  oosPrecision: 97.6,
+  oosSpreadPct: 1.16,
+  oosBrier: 0.186,
+  oosRmseGainPct: 30.9,
+  /** The engine this one replaced, scored on the same 354 sessions. */
+  previous: { corr: 0.58, rmseGainPct: 12.4, brier: 0.208, calls: 50, signAgreement: 93.6 },
   ensembleNote:
-    "THE 15 LEGS ARE NOT 15 INDEPENDENT OPINIONS. ES/NQ/YM CORRELATE 0.85-0.96 AND SPX/NDX/DJI 0.75-0.96, SO THE ENGINE IS PROBABLY 4-5 REAL FACTORS. WHAT THE AVERAGING BUYS IS NOISE REDUCTION: THE COMPOSITE BEATS THE BEST SINGLE LEG ON RMSE GAIN 16.8% vs 7.8% AND ON BRIER 0.185 vs 0.211. THE OVERNIGHT FUTURES ALONE ARE THE WEAKEST FACTOR (RMSE GAIN 1.7%) — THEY EARN THEIR PLACE BY DENOISING THE OTHERS, NOT BY BEING RIGHT ALONE.",
+    "WHAT CHANGED: EVERY LEG IS NOW READ AS ITS MOVE SINCE NIFTY'S OWN 15:30 IST CLOSE, AND THE FORECAST IS A WEIGHTED SUM OF THOSE MOVES RATHER THAN AN AVERAGE OF SATURATED VOTES. OUT OF SAMPLE THE FORECAST'S CORRELATION WITH THE GAP ROSE FROM 0.58 TO 0.72 AND ITS RMSE GAIN FROM 12% TO 31%; AT ITS GATE IT PUBLISHES 2.4x AS MANY CALLS (122 vs 50) AT THE SAME ~94% HIT RATE. THE RUPEE, THE DOW FUTURE AND THE ASX CARRY TWO THIRDS OF THE WEIGHT.",
 };
 
 export interface GroupEdge {
+  /** What this factor alone implies, on the score scale: 2·Φ(contribution ÷ σ) − 1. */
   edge: number | null;
+  /** Gap % this factor adds to the forecast. */
+  contribution: number;
   weight: number;
   legs: number;
 }
 
-export function groupEdges(legs: LegVote[]): Record<LegGroup, GroupEdge | null> {
+export function groupEdges(legs: LegVote[], sd: number): Record<LegGroup, GroupEdge | null> {
   const out = {} as Record<LegGroup, GroupEdge | null>;
   for (const g of LEG_GROUPS) {
     const mine = legs.filter((l) => l.group === g && l.vote !== null && l.applied > 0);
     if (!mine.length) { out[g] = null; continue; }
     const w = mine.reduce((a, l) => a + l.applied, 0);
     const c = mine.reduce((a, l) => a + l.contribution, 0);
-    out[g] = { edge: w ? c / w : null, weight: w, legs: mine.length };
+    out[g] = { edge: round3(2 * normCdf(c / sd) - 1), contribution: round3(c), weight: w, legs: mine.length };
   }
   return out;
 }
 
 export interface Score {
-  /** Weight-normalised conviction in [-1,+1]. null when no leg has a tape. */
+  /**
+   * THE OPENING SCORE, in [-1,+1]: 2 × P(open above the prior close) − 1.
+   * +0.40 means a 70% chance of an up-open; 0 means a coin. It is a calibrated
+   * probability on a signed scale, not an index of conviction.
+   */
   edge: number | null;
   /** Share of total leg weight that actually reported. */
   coverage: number;
   /** Share of the reporting weight that was stale. */
   staleShare: number;
-  /** Weighted disagreement between factors, in edge units. Confidence input. */
+  /** Spread of the factor scores, in score units. Display only. */
   disagreement: number | null;
-  /** Which magnitude band the forecast was read from (CALM / REST). */
+  /** Which residual band the probability was read from (CALM / REST). */
   band: string;
+  /** The forecast's uncertainty, %: the band residual widened for every missing or stale leg. */
+  sigmaPct: number;
   /** Legs in the catalogue vs legs that actually reported. */
   legCount: number;
   legsUsed: number;
   verdict: Verdict;
-  /** 0..1 — how much to trust the call. */
+  /** P(the published verdict is graded a hit) — a probability, not a tape-quality index. */
   confidence: number;
-  /** Model-implied P(open above prior close), from the magnitude forecast. */
+  /** P(open above prior close). */
   probUp: number | null;
-  /** Model-implied P(gap outside the flat band). */
+  /** P(the open lands on the forecast's side of the prior close). */
   probDirectional: number | null;
-  /** Forecast gap in percent: GAP_A + GAP_B * edge. */
+  /** Forecast gap in percent: GAP_INTERCEPT + Σ beta × move. */
   expectedGapPct: number | null;
   regime: Regime | null;
   /** Publish gate in FORECAST PERCENT — the |expected gap| it must clear. */
   gate: number;
-  /** Futures disagreeing with the prior cash close — least reliable state. */
+  /** US futures and Asia pulling opposite ways. Flagged; the gate is not raised. */
   conflict: boolean;
   conflictNote: string | null;
   groups: Record<LegGroup, GroupEdge | null>;
@@ -938,48 +906,30 @@ export function normCdf(z: number): number {
   return 0.5 * (1 + s * y);
 }
 
-export function totalLegWeight(): number {
-  return PRE_OPEN_LEGS.reduce((a, l) => a + l.weight, 0);
-}
-
 /**
- * Overnight futures and the prior US cash close pulling opposite ways is the
- * one configuration where the two halves of the information set disagree.
- * Flagged rather than averaged away — the backtest publishes accuracy for
- * conflicted days separately.
+ * US futures and the Asian session pulling opposite ways, each by at least
+ * 0.10% of forecast gap. Measured, those 25 out-of-sample sessions had a
+ * SMALLER forecast error than the rest (0.26% vs 0.29% mean absolute), so the
+ * flag is shown and the gate is left alone. The previous engine raised its
+ * gate 50% here on a story that the data does not back.
  */
 export function detectConflict(groups: Record<LegGroup, GroupEdge | null>): { conflict: boolean; note: string | null } {
-  const f = groups.FUTURES, u = groups["US CASH"];
-  if (!f || !u || f.edge === null || u.edge === null) return { conflict: false, note: null };
-  if (f.edge * u.edge >= 0) return { conflict: false, note: null };
-  if (Math.min(Math.abs(f.edge), Math.abs(u.edge)) < EGAP_MIN / 1.5) return { conflict: false, note: null };
+  const f = groups.FUTURES, a = groups.ASIA;
+  if (!f || !a) return { conflict: false, note: null };
+  if (f.contribution * a.contribution >= 0) return { conflict: false, note: null };
+  if (Math.min(Math.abs(f.contribution), Math.abs(a.contribution)) < 0.10) return { conflict: false, note: null };
   const dir = (e: number) => (e > 0 ? "UP" : "DOWN");
   return {
     conflict: true,
-    note: `OVERNIGHT FUTURES ${dir(f.edge)} vs PRIOR CASH CLOSE ${dir(u.edge)} — LEGS CONFLICT, EDGE DISCOUNTED`,
+    note: `US FUTURES ${dir(f.contribution)} vs ASIA ${dir(a.contribution)} — FACTORS CONFLICT`,
   };
 }
 
-/** Expected gap in percent for an edge, under a given regime's band. */
-export function expectedGap(edge: number | null, regime: Regime | null = null): number | null {
-  if (edge === null || !isFinite(edge)) return null;
-  const b = gapBand(regime);
-  return b.intercept + b.slope * edge;
-}
-
-/** The residual sd of the forecast, which is what the probability rests on. */
-export function residSd(regime: Regime | null = null): number {
-  return gapBand(regime).residSd;
-}
-
 /**
- * Weighted disagreement between the factors, in edge units. Measured: sessions
- * where the factors disagree have a 1.2-1.6x larger forecast residual than
- * sessions where they agree, in every regime. That is a real signal but a
- * weak one (r = 0.17 against |residual|), so it is used ONLY to haircut
- * confidence — never to move the forecast gap or the published probability.
- * Inventing a residual multiplier from 51 observations would be a number
- * dressed up as a measurement.
+ * Weighted spread of the factor scores. Shown so a reader can see a split
+ * tape; it does not move the forecast or the probability — the forecast
+ * already nets the factors against each other, and adding a haircut on top
+ * would count the disagreement twice.
  */
 export function factorDisagreement(groups: Record<LegGroup, GroupEdge | null>): number | null {
   const live = Object.values(groups).filter((g): g is GroupEdge => !!g && g.edge !== null);
@@ -991,68 +941,76 @@ export function factorDisagreement(groups: Record<LegGroup, GroupEdge | null>): 
   return round3(Math.sqrt(varc));
 }
 
-export function buildScore(legs: LegVote[], regime: Regime | null): Score {
-  const groups = groupEdges(legs);
+/** P(the verdict is graded a hit) under a normal forecast error, per gradePrediction. */
+export function hitProbability(verdict: Verdict, egap: number, sigma: number): number {
+  const b = FLAT_BAND_PCT;
+  if (verdict === "GREEN") return normCdf((egap + b) / sigma);        // up or flat
+  if (verdict === "RED") return 1 - normCdf((egap - b) / sigma);      // down or flat
+  if (verdict === "FLAT") return normCdf((b - egap) / sigma) - normCdf((-b - egap) / sigma);
+  return 0;
+}
+
+export interface ModelOverride {
+  intercept: number;
+  /** Residual sd by band key (CALM / REST). */
+  residSd: Record<string, number>;
+  /** Spread each leg's beta × sd adds back when the leg is missing. */
+  legSpread?: Record<string, number>;
+}
+
+export function buildScore(legs: LegVote[], regime: Regime | null, model?: ModelOverride): Score {
+  const band = gapBand(regime);
+  const sd0 = model?.residSd[band.key] ?? band.residSd;
+  const intercept = model?.intercept ?? GAP_INTERCEPT;
+  const groups = groupEdges(legs, sd0);
   const live = legs.filter((l) => l.vote !== null && l.applied > 0);
   const usedW = live.reduce((a, l) => a + l.applied, 0);
   const staleW = live.filter((l) => l.stale).reduce((a, l) => a + l.applied, 0);
   const totW = legs.reduce((a, l) => a + l.weight, 0);
-  const contrib = live.reduce((a, l) => a + l.contribution, 0);
   const coverage = totW ? usedW / totW : 0;
   const staleShare = usedW ? staleW / usedW : 0;
-  const edge = usedW > 0 ? contrib / usedW : null;
+  // A missing leg is not a 0% move: what it would have added is unknown, so
+  // its typical pull (beta x sd) goes into the uncertainty. A stale leg keeps
+  // a quarter of its pull and returns the other three quarters the same way.
+  let extraVar = 0;
+  for (const l of legs) {
+    const spread = model?.legSpread?.[l.key] ?? Math.abs(l.beta) * (LEG_BY_KEY[l.key]?.sd ?? 0);
+    if (l.vote === null) extraVar += spread ** 2;
+    else if (l.stale) extraVar += ((1 - STALE_DISCOUNT) * spread) ** 2;
+  }
+  const sigma = Math.sqrt(sd0 ** 2 + extraVar);
+  const egap = live.length ? intercept + live.reduce((a, l) => a + l.contribution, 0) : null;
   const { conflict, note } = detectConflict(groups);
-  const band = gapBand(regime);
-  const egap = expectedGap(edge, regime);
   const disagree = factorDisagreement(groups);
 
   let verdict: Verdict = "NO_DATA";
-  let confidence = 0;
-  if (edge === null || coverage < COVERAGE_MIN) {
-    verdict = "NO_DATA";
-  } else {
-    // The gate is in forecast points. A conflicted tape is a weaker tape, so it
-    // has to clear more of one.
-    const gate = conflict ? EGAP_MIN * 1.5 : EGAP_MIN;
-    const mag = egap === null ? 0 : Math.abs(egap);
-    if (mag >= gate) verdict = egap !== null && egap > 0 ? "GREEN" : "RED";
-    else verdict = "FLAT";
-    // Confidence rises with how far past the gate the forecast sits, in units
-    // of the gate itself so it is scale-free.
-    const margin = verdict === "FLAT" ? 0 : Math.min(1, (mag - gate) / gate);
-    // A stale-heavy tape is not a tape. Scale the whole confidence down.
-    const fresh = 1 - Math.min(1, staleShare / STALE_SHARE_WARN);
-    // Factors that disagree do not move the forecast, but they do mean less of
-    // it. Measured at a 1.2-1.6x residual inflation, so a linear haircut on the
-    // disagreement is the honest amount to discount by.
-    const agree = disagree === null ? 1 : Math.max(0.55, 1 - Math.min(1, disagree / 0.45) * 0.45);
-    confidence = round3(coverage * fresh * agree * (0.45 + 0.55 * Math.max(margin, 0)));
-  }
+  if (egap === null || coverage < COVERAGE_MIN) verdict = "NO_DATA";
+  else if (Math.abs(egap) >= EGAP_MIN) verdict = egap > 0 ? "GREEN" : "RED";
+  else verdict = "FLAT";
 
+  const probUp = egap === null ? null : normCdf(egap / sigma);
   return {
-    edge: edge === null ? null : round3(edge),
+    edge: probUp === null ? null : round3(2 * probUp - 1),
     coverage: round3(coverage),
     staleShare: round3(staleShare),
     disagreement: disagree,
     band: band.key,
+    sigmaPct: round3(sigma),
     legCount: legs.length,
     legsUsed: live.length,
     verdict,
-    confidence,
-    // Probability straight out of the magnitude forecast: the forecast is a
-    // point estimate, the gap is that estimate plus this regime's residual.
-    probUp: egap === null ? null : round3(normCdf(egap / band.residSd)),
-    probDirectional: egap === null ? null : round3(normCdf(Math.abs(egap) / band.residSd)),
+    confidence: verdict === "NO_DATA" || egap === null ? 0 : round3(hitProbability(verdict, egap, sigma)),
+    probUp: probUp === null ? null : round3(probUp),
+    probDirectional: egap === null ? null : round3(normCdf(Math.abs(egap) / sigma)),
     expectedGapPct: egap === null ? null : round3(egap),
     regime,
-    gate: conflict ? round3(EGAP_MIN * 1.5) : EGAP_MIN,
+    gate: EGAP_MIN,
     conflict,
     conflictNote: note,
     groups,
     legs,
   };
 }
-
 // ---- Gap / in-session confirmation --------------------------------------
 /** |move| at or below this counts as a flat gap, not a directional gap. */
 export const FLAT_BAND_PCT = 0.15;
@@ -1267,118 +1225,104 @@ export function buildSeries(bars: Bar[]): Series2 | null {
   return { bars: clean, rets, prior: buildPriorIndex(clean.map((b) => b.date)) };
 }
 
-/** Least-squares solve by Gauss-Jordan with partial pivoting. */
-export function solveLinear(A: number[][], c: number[]): number[] {
-  const p = c.length;
-  const M = A.map((r, i) => [...r, c[i]]);
-  for (let col = 0; col < p; col++) {
-    let piv = col;
-    for (let r = col + 1; r < p; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
-    if (Math.abs(M[piv][col]) < 1e-12) continue;
-    const t = M[col]; M[col] = M[piv]; M[piv] = t;
-    const d = M[col][col];
-    for (let j = col; j <= p; j++) M[col][j] /= d;
-    for (let r = 0; r < p; r++) {
-      if (r === col) continue;
-      const f = M[r][col];
-      if (!f) continue;
-      for (let j = col; j <= p; j++) M[r][j] -= f * M[col][j];
-    }
-  }
-  return M.map((r) => (isFinite(r[p]) ? r[p] : 0));
-}
+export const RIDGE_LAMBDAS = [1, 3, 10, 30, 100, 300];
 
-/** X'X and X'y over `idx`. A missing vote contributes nothing. */
-export function gramMatrix(X: Array<Array<number | null>>, y: number[], idx: number[]): { XtX: number[][]; Xty: number[] } {
-  const p = X[0]?.length ?? 0;
-  const XtX: number[][] = Array.from({ length: p }, () => new Array(p).fill(0));
-  const Xty = new Array(p).fill(0);
-  for (const i of idx) {
-    for (let a = 0; a < p; a++) {
-      const xa = X[i][a];
-      if (xa === null) continue;
-      Xty[a] += xa * y[i];
-      for (let b = a; b < p; b++) {
-        const xb = X[i][b];
-        if (xb === null) continue;
-        const v = xa * xb;
-        XtX[a][b] += v;
-        if (b !== a) XtX[b][a] += v;
-      }
-    }
-  }
-  return { XtX, Xty };
-}
-
-export const RIDGE_LAMBDAS = [1, 4, 16, 64, 256, 1024];
-/** Share of the fitted weight blended back toward the hand prior. */
-export const FIT_SHRINK = 0.3;
-
-export interface RidgeFit {
-  w: Record<string, number>;
+export interface SignRidgeFit {
+  intercept: number;
+  /** Raw beta per leg key: gap % per 1% capped move. */
+  beta: Record<string, number>;
   lam: number;
-  valRmse: number;
+  /** Residual sd on the training rows, by band key (CALM / REST). */
+  residSd: Record<string, number>;
+  /** sd of each leg's capped move on the training rows. */
+  sd: Record<string, number>;
 }
 
 /**
- * Ridge on the signed-vote matrix, fitted ONLY on `idx`.
- *   - lambda picked on a held-out TAIL of the training window, never on rows
- *     the fold is scored against
- *   - coefficients clipped to >= 0: on a model whose premise is "bullish
- *     information votes bullish", a negative weight is a sign error the
- *     deadband should have caught, not a finding
- *   - blended `shrink` back toward the hand prior so a thin or noisy sample
- *     cannot swing the published weights
+ * Ridge regression with every coefficient held to its leg's economic sign,
+ * fitted ONLY on `idx`:
+ *   - inputs are the capped since-close moves; a missing leg enters as 0
+ *   - columns are standardised, so lambda penalises every leg alike
+ *   - lambda is picked on the last quarter of the training window, never on
+ *     the rows the fold is scored against
+ *   - solved by projected coordinate descent, which is exact for this convex
+ *     problem and needs no matrix inverse
  */
-export function ridgeFit(
+export function signRidgeFit(
   X: Array<Array<number | null>>,
   y: number[],
   idx: number[],
-  prior: Record<string, number>,
-  lams: number[] = RIDGE_LAMBDAS,
-  shrink: number = FIT_SHRINK
-): RidgeFit {
-  const keys = PRE_OPEN_LEGS.map((l) => l.key);
-  const p = X[0]?.length ?? 0;
-  const { XtX, Xty } = gramMatrix(X, y, idx);
-  const cut = Math.max(40, Math.floor(idx.length * 0.75));
-  const val = idx.slice(cut);
-  let best: { lam: number; rmse: number; beta: number[] } | null = null;
-  for (const lam of lams) {
-    const A = XtX.map((r, a) => r.map((v, b) => (a === b ? v + lam * idx.length : v)));
-    const beta = solveLinear(A, Xty);
-    let sse = 0, n = 0;
-    for (const i of val) {
-      let pr = 0;
-      for (let a = 0; a < p; a++) if (X[i][a] !== null) pr += (beta[a] ?? 0) * X[i][a]!;
-      sse += (pr - y[i]) ** 2; n++;
+  bandOf: (i: number) => string,
+  lams: number[] = RIDGE_LAMBDAS
+): SignRidgeFit {
+  const K = PRE_OPEN_LEGS.length;
+  const signs = PRE_OPEN_LEGS.map((l) => l.sign);
+  const val = (i: number, k: number) => {
+    const v = X[i]![k];
+    return v === null || !isFinite(v) ? 0 : Math.max(-INPUT_CLIP, Math.min(INPUT_CLIP, v));
+  };
+  const solve = (rows: number[], lam: number) => {
+    const n = rows.length;
+    const mean = new Array(K).fill(0), sdv = new Array(K).fill(0);
+    let ym = 0;
+    for (const i of rows) { ym += y[i]!; for (let k = 0; k < K; k++) mean[k] += val(i, k); }
+    ym /= n; for (let k = 0; k < K; k++) mean[k] /= n;
+    for (const i of rows) for (let k = 0; k < K; k++) sdv[k] += (val(i, k) - mean[k]) ** 2;
+    for (let k = 0; k < K; k++) sdv[k] = Math.sqrt(sdv[k] / n) || 1;
+    // Z = sign × standardised column, so every admissible w is ≥ 0.
+    const Z = rows.map((i) => Array.from({ length: K }, (_, k) => (signs[k]! * (val(i, k) - mean[k])) / sdv[k]));
+    const r = rows.map((i) => y[i]! - ym);
+    const zz = Array.from({ length: K }, (_, k) => Z.reduce((a, z) => a + z[k]! * z[k]!, 0));
+    const w = new Array(K).fill(0);
+    for (let sweep = 0; sweep < 300; sweep++) {
+      let moved = 0;
+      for (let k = 0; k < K; k++) {
+        let g = 0;
+        for (let j = 0; j < n; j++) g += Z[j]![k]! * r[j]!;
+        const nw = Math.max(0, (g + zz[k]! * w[k]) / (zz[k]! + lam));
+        const d = nw - w[k];
+        if (d !== 0) {
+          for (let j = 0; j < n; j++) r[j] -= d * Z[j]![k]!;
+          w[k] = nw;
+          moved = Math.max(moved, Math.abs(d));
+        }
+      }
+      if (moved < 1e-9) break;
     }
-    const rmse = n ? Math.sqrt(sse / n) : Infinity;
-    if (!best || rmse < best.rmse) best = { lam, rmse, beta };
+    const beta = w.map((wk, k) => (wk * signs[k]!) / sdv[k]);
+    const a = ym - beta.reduce((s, b, k) => s + b * mean[k], 0);
+    return { a, beta, sdv };
+  };
+  const predict = (i: number, f: { a: number; beta: number[] }) =>
+    f.a + f.beta.reduce((s, b, k) => s + b * val(i, k), 0);
+
+  const cut = Math.max(40, Math.floor(idx.length * 0.75));
+  const tr = idx.slice(0, cut), va = idx.slice(cut);
+  let best: { lam: number; mse: number } | null = null;
+  for (const lam of lams) {
+    const f = solve(tr, lam);
+    const mse = va.length ? va.reduce((s, i) => s + (predict(i, f) - y[i]!) ** 2, 0) / va.length : 0;
+    if (!best || mse < best.mse) best = { lam, mse };
   }
-  const b = best!.beta;
-  const priorSum = keys.reduce((a, k) => a + (prior[k] ?? 0), 0) || 1;
-  const fitSum = keys.reduce((a, _, i) => a + Math.max(b[i] ?? 0, 0), 0) || 1;
-  const w: Record<string, number> = {};
-  keys.forEach((k, i) => {
-    w[k] = shrink * ((prior[k] ?? 0) / priorSum) + (1 - shrink) * (Math.max(b[i] ?? 0, 0) / fitSum);
-  });
-  return { w, lam: best!.lam, valRmse: best!.rmse };
+  const f = solve(idx, best!.lam);
+  const res: Record<string, number[]> = { CALM: [], REST: [] };
+  for (const i of idx) (res[bandOf(i)] ??= []).push(y[i]! - predict(i, f));
+  const sdOf = (a: number[]) => {
+    if (a.length < 3) return NaN;
+    const m = a.reduce((s, v) => s + v, 0) / a.length;
+    return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1));
+  };
+  const all = [...(res.CALM ?? []), ...(res.REST ?? [])];
+  const residSd: Record<string, number> = {};
+  for (const k of Object.keys(res)) residSd[k] = isFinite(sdOf(res[k]!)) ? sdOf(res[k]!) : sdOf(all);
+  return {
+    intercept: f.a,
+    beta: Object.fromEntries(PRE_OPEN_LEGS.map((l, k) => [l.key, f.beta[k]!])),
+    lam: best!.lam,
+    residSd,
+    sd: Object.fromEntries(PRE_OPEN_LEGS.map((l, k) => [l.key, f.sdv[k]!])),
+  };
 }
-
-/** Weight-normalised edge from a fitted weight map. */
-export function edgeFrom(X: Array<Array<number | null>>, i: number, w: Record<string, number>): number | null {
-  let sw = 0, acc = 0;
-  PRE_OPEN_LEGS.forEach((spec, a) => {
-    const wk = w[spec.key] ?? 0;
-    const v = X[i][a];
-    if (wk <= 0 || v === null) return;
-    sw += wk; acc += wk * v;
-  });
-  return sw > 0 ? acc / sw : null;
-}
-
-/** Ordinary least squares of y on [1, x]. */
 export function linfit(xs: number[], ys: number[]): { a: number; b: number; r: number } | null {
   const n = xs.length;
   if (n < 12) return null;
