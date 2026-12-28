@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { yahooFetch } from "@/lib/yahoo";
 import {
-  DECISION_MIN, EGAP_MIN, FLAT_BAND_PCT, GAP_BANDS, GAP_INTERCEPT, MODEL_PROVENANCE,
+  DAY_GATE, DAY_MODEL, DECISION_MIN, EGAP_MIN, FLAT_BAND_PCT, GAP_BANDS, GAP_INTERCEPT, MODEL_PROVENANCE,
   NIFTY_CLOSE_HHMM, OPENING_TARGETS, PRE_OPEN_LEGS, RIDGE_LAMBDAS,
-  buildLegVote, buildScore, buildSeries, linfit, normCdf, gradePrediction, gapBandByKey,
+  buildDayScore, buildLegVote, buildScore, buildSeries, fitDayModel, linfit, normCdf, gradePrediction, gapBandByKey,
   istDateFromUnix, istUnix, pctChange, round2, round3, settledClose, shouldBeLive, signRidgeFit,
   sinceCloseMove, vixRegime,
 } from "@/lib/opening";
-import type { Bar, LegVote, Outcome, PriorIndex, Regime, Verdict } from "@/lib/opening";
+import type { Bar, DayModel, LegVote, Outcome, PriorIndex, Regime, Verdict } from "@/lib/opening";
 
 // Zero-lookahead audit of the LIVE model — and of the one it replaced.
 //
@@ -230,6 +230,8 @@ interface Row {
   confidence: number; probUp: number | null;
   gapPct: number | null; dayPct: number | null;
   gapOutcome: Outcome; dayOutcome: Outcome;
+  /** The day model: expected close vs prior close, P(close up), its verdict and P(hit). */
+  dexp?: number | null; dprob?: number | null; dverdict?: Verdict; dconf?: number;
 }
 
 /** Directional verdict from a forecast at a gate, in forecast percent. */
@@ -299,6 +301,117 @@ function rmse(rows: Row[]) {
   return { rmseModel: round3(model), rmseBase: round3(base), rmseGainPct: base ? round2(((base - model) / base) * 100) : null };
 }
 
+/**
+ * What a published call was worth on PRICE, not just on the gap. For every
+ * directional call: did the session close (vs the prior close) on the called
+ * side, how much of that move did the call capture, and — separately — did the
+ * move AFTER the open (open -> close) keep going the called way. The gap is the
+ * part of the day the overnight tape can see; the open -> close leg is graded
+ * so nobody reads a gap call as an intraday trade signal it has not earned.
+ */
+function moveBlock(rows: Row[], gate: number, keepVerdict = false) {
+  const calls = rows
+    .map((r) => (keepVerdict ? r : { ...r, verdict: callAt(r.egap, gate) }))
+    .filter((r) => (r.verdict === "GREEN" || r.verdict === "RED") && r.gapPct !== null && r.dayPct !== null);
+  const sgn = (r: { verdict: Verdict }) => (r.verdict === "GREEN" ? 1 : -1);
+  const oc = (r: Row) => ((1 + (r.dayPct as number) / 100) / (1 + (r.gapPct as number) / 100) - 1) * 100;
+  const dayDir = calls.filter((r) => Math.abs(r.dayPct as number) > FLAT_BAND_PCT);
+  const ocDir = calls.filter((r) => Math.abs(oc(r)) > FLAT_BAND_PCT);
+  const pct = (k: number, n: number) => (n ? round2((k / n) * 100) : null);
+  return {
+    gate,
+    calls: calls.length,
+    /** Close-to-close: the session finished on the called side. */
+    dayN: dayDir.length,
+    dayHitPct: pct(dayDir.filter((r) => Math.sign(r.dayPct as number) === sgn(r)).length, dayDir.length),
+    /** Mean prior-close -> close move in the called direction, %. */
+    dayCapturedPct: calls.length ? round3(avg(calls.map((r) => sgn(r) * (r.dayPct as number)))!) : null,
+    /** Mean gap in the called direction, % — the part of the day the call is built to see. */
+    gapCapturedPct: calls.length ? round3(avg(calls.map((r) => sgn(r) * (r.gapPct as number)))!) : null,
+    /** Open -> close: the move after the bell kept going the called way. */
+    intradayN: ocDir.length,
+    intradayHitPct: pct(ocDir.filter((r) => Math.sign(oc(r)) === sgn(r)).length, ocDir.length),
+    intradayCapturedPct: calls.length ? round3(avg(calls.map((r) => sgn(r) * oc(r)))!) : null,
+  };
+}
+
+/**
+ * The day model's scorecard: forecast vs the prior-close -> close move, its
+ * probability graded by Brier and by bucket, its calls graded per gate — each
+ * beside the gap forecast alone on the same rows, so the second model has to
+ * earn its place against the first.
+ */
+function dayBlock(rows: Row[]) {
+  const ps = rows.filter((r) => r.dexp !== null && r.dexp !== undefined && r.dprob !== null && r.dprob !== undefined && r.dayPct !== null && r.egap !== null);
+  if (ps.length < 30) return null;
+  const day = ps.map((r) => r.dayPct as number);
+  const dexp = ps.map((r) => r.dexp as number);
+  const egap = ps.map((r) => r.egap as number);
+  const fitD = linfit(dexp, day), fitG = linfit(egap, day);
+  const upRate = day.filter((v) => v > 0).length / day.length;
+  const brierOf = (pr: number[]) => round3(pr.reduce((a, p, i) => a + (p - (day[i]! > 0 ? 1 : 0)) ** 2, 0) / pr.length);
+  const gapSd = (() => {
+    const res = egap.map((g, i) => day[i]! - g);
+    const m = res.reduce((a, v) => a + v, 0) / res.length;
+    return Math.sqrt(res.reduce((a, v) => a + (v - m) ** 2, 0) / Math.max(1, res.length - 1));
+  })();
+  const mean = day.reduce((a, v) => a + v, 0) / day.length;
+  const rmseModel = Math.sqrt(dexp.reduce((a, v, i) => a + (v - day[i]!) ** 2, 0) / day.length);
+  const rmseBase = Math.sqrt(day.reduce((a, v) => a + (v - mean) ** 2, 0) / day.length);
+  const gateRow = (fc: (r: Row) => number, g: number) => {
+    const calls = ps.filter((r) => Math.abs(fc(r)) >= g);
+    const sg = (r: Row) => Math.sign(fc(r));
+    const dir = calls.filter((r) => Math.abs(r.dayPct as number) > FLAT_BAND_PCT);
+    const hits = dir.filter((r) => Math.sign(r.dayPct as number) === sg(r)).length;
+    const cap = calls.map((r) => sg(r) * (r.dayPct as number));
+    return {
+      gate: g, calls: calls.length, dirN: dir.length,
+      hitPct: dir.length ? round2((hits / dir.length) * 100) : null,
+      capturedPct: cap.length ? avg(cap) : null,
+      totalPct: round2(cap.reduce((a, v) => a + v, 0)),
+    };
+  };
+  const buckets = [[0, 0.2], [0.2, 0.4], [0.4, 0.6], [0.6, 0.8], [0.8, 1.01]].map(([lo, hi]) => {
+    const b = ps.filter((r) => (r.dprob as number) >= lo! && (r.dprob as number) < hi!);
+    return {
+      label: `${Math.round(lo! * 100)}–${Math.min(100, Math.round(hi! * 100))}%`,
+      n: b.length,
+      statedPct: b.length ? round2((b.reduce((a, r) => a + (r.dprob as number), 0) / b.length) * 100) : null,
+      upPct: b.length ? round2((b.filter((r) => (r.dayPct as number) > 0).length / b.length) * 100) : null,
+    };
+  });
+  const called = ps.filter((r) => r.dverdict === "GREEN" || r.dverdict === "RED");
+  const graded = called.map((r) => gradePrediction(r.dverdict as Verdict, r.dayPct, r.dayPct, FLAT_BAND_PCT).day);
+  const half = Math.floor(ps.length / 2);
+  const corrOf = (a: Row[]) => {
+    const f = linfit(a.map((r) => r.dexp as number), a.map((r) => r.dayPct as number));
+    return f ? round3(f.r) : null;
+  };
+  return {
+    n: ps.length,
+    from: ps[0]!.date,
+    corr: fitD ? round3(fitD.r) : null,
+    gapOnlyCorr: fitG ? round3(fitG.r) : null,
+    slope: fitD ? round3(fitD.b) : null,
+    brier: brierOf(ps.map((r) => r.dprob as number)),
+    gapOnlyBrier: brierOf(egap.map((g) => normCdf(g / (gapSd || 1)))),
+    baseBrier: round3(upRate * (1 - upRate)),
+    rmseModel: round3(rmseModel), rmseBase: round3(rmseBase),
+    rmseGainPct: rmseBase ? round2(((rmseBase - rmseModel) / rmseBase) * 100) : null,
+    gates: [0.2, 0.3, 0.4, 0.5].map((g) => ({
+      ...gateRow((r) => r.dexp as number, g),
+      gapOnly: gateRow((r) => r.egap as number, g),
+    })),
+    buckets,
+    calls: {
+      n: called.length,
+      statedPct: called.length ? round2((called.reduce((a, r) => a + (r.dconf ?? 0), 0) / called.length) * 100) : null,
+      hitPct: called.length ? round2((graded.filter((o) => o === "HIT" || o === "FLAT_HIT").length / called.length) * 100) : null,
+    },
+    halves: { first: corrOf(ps.slice(0, half)), second: corrOf(ps.slice(half)) },
+  };
+}
+
 function scoreBlock(rows: Row[]) {
   return { ...headline(rows), brier: brier(rows), ...rmse(rows) };
 }
@@ -322,7 +435,7 @@ export async function GET(req: NextRequest) {
       ? "MEASURED ON THIS INDEX — EVERY BETA, THE RESIDUAL BANDS AND THE GATE WERE FITTED HERE."
       : `THE BETAS, RESIDUAL BANDS AND GATE WERE FITTED ON NIFTY 50. THE WALK-FORWARD BELOW REFITS THEM ON ${target.label}'S OWN GAPS, SO THE DRIFT TABLE SHOWS HOW WRONG THE TRANSFER IS — DIRECTION CARRIES, MAGNITUDE IS A TRANSFER.`,
   };
-  const cacheKey = `rb2:${target.symbol}:${days}`;
+  const cacheKey = `rb3:${target.symbol}:${days}`;
   const cached = cacheGet(cacheKey);
   if (cached) return NextResponse.json(cached);
   try {
@@ -407,10 +520,12 @@ export async function GET(req: NextRequest) {
         dayPct: dayPct === null ? null : round2(dayPct),
         regime,
       };
+      const ds = buildDayScore(score);
       rows.push({
         ...base, edge: score.edge, egap: score.expectedGapPct, coverage: score.coverage, staleShare: score.staleShare,
         verdict: score.verdict, conflict: score.conflict, confidence: score.confidence, probUp: score.probUp,
         gapOutcome: g.gap, dayOutcome: g.day,
+        dexp: ds.expectedPct, dprob: ds.probUp, dverdict: ds.verdict, dconf: ds.confidence,
       });
       const old = legacyForecast(session.date, legacyDaily, legacyHourly, regime);
       const ov = callAt(old.egap, LEGACY_GATE);
@@ -432,6 +547,10 @@ export async function GET(req: NextRequest) {
     const foldInt: number[] = [];
     const foldResid: Record<string, number[]> = { CALM: [], REST: [] };
     const foldInfo: Array<{ from: string; to: string; lam: number }> = [];
+    const kCrude = PRE_OPEN_LEGS.findIndex((l) => l.key === "CRUDE");
+    const kInr = PRE_OPEN_LEGS.findIndex((l) => l.key === "USDINR");
+    const capX = (v: number | null | undefined) => (v === null || v === undefined || !isFinite(v) ? 0 : Math.max(-3, Math.min(3, v)));
+    const foldDay: DayModel[] = [];
     const first = Math.min(WARMUP, Math.max(Math.floor(rows.length * 0.4), 1));
     for (let start = first; start < rows.length; start += BLOCK) {
       const trainIdx = Array.from({ length: start }, (_, i) => i).filter((i) => rows[i]!.gapPct !== null);
@@ -441,14 +560,27 @@ export async function GET(req: NextRequest) {
       foldInt.push(fit.intercept);
       for (const b of ["CALM", "REST"]) if (isFinite(fit.residSd[b] ?? NaN)) foldResid[b]!.push(fit.residSd[b]!);
       const legSpread = Object.fromEntries(PRE_OPEN_LEGS.map((l) => [l.key, Math.abs(fit.beta[l.key] ?? 0) * (fit.sd[l.key] ?? 0)]));
+      // The day model, fitted on the SAME training rows, on this fold's own gap forecast.
+      const dm = fitDayModel(
+        trainIdx.filter((i) => rows[i]!.dayPct !== null).map((i) => ({
+          egap: fit.intercept + PRE_OPEN_LEGS.reduce((a, l, k) => a + (fit.beta[l.key] ?? 0) * capX(X[i]![k]), 0),
+          crude: kCrude >= 0 ? X[i]![kCrude] ?? null : null,
+          inr: kInr >= 0 ? X[i]![kInr] ?? null : null,
+          day: rows[i]!.dayPct as number,
+          band: bandOf(i),
+        }))
+      );
+      if (dm) foldDay.push(dm);
       const to = Math.min(start + BLOCK, rows.length);
       for (let i = start; i < to; i++) {
         const votes: LegVote[] = PRE_OPEN_LEGS.map((spec, k) => buildLegVote(spec, reads[i]![k]!, fit.beta[spec.key] ?? 0));
         const s = buildScore(votes, rows[i]!.regime, { intercept: fit.intercept, residSd: fit.residSd, legSpread });
         const g = gradePrediction(s.verdict, rows[i]!.gapPct, rows[i]!.dayPct, FLAT_BAND_PCT);
+        const ds = dm ? buildDayScore(s, dm) : null;
         oos.push({
           ...rows[i]!, edge: s.edge, egap: s.expectedGapPct, verdict: s.verdict, conflict: s.conflict,
           confidence: s.confidence, probUp: s.probUp, gapOutcome: g.gap, dayOutcome: g.day,
+          dexp: ds?.expectedPct ?? null, dprob: ds?.probUp ?? null, dverdict: ds?.verdict ?? "NO_DATA", dconf: ds?.confidence ?? 0,
         });
         oosLegacy.push(legacyRows[i]!);
       }
@@ -660,6 +792,13 @@ export async function GET(req: NextRequest) {
       return { egapMin: g, ...headline(rs) };
     });
 
+    // ---- price movement: what a call was worth on the day, and after the open
+    const movement = {
+      gates: [0.30, 0.40, 0.50].map((g) => moveBlock(oos, g)),
+      legacy: moveBlock(oosLegacy, LEGACY_GATE, true),
+      note: "DAY = PRIOR CLOSE -> CLOSE, THE MOVE A POSITION HELD FROM THE PRIOR CLOSE EARNS. AFTER THE OPEN = OPEN -> CLOSE, THE MOVE LEFT TO TRADE ONCE THE GAP HAS PRINTED. HIT RATES COUNT ONLY SESSIONS THAT MOVED MORE THAN ±0.15%.",
+    };
+
     const confRows = oos.filter((r) => r.conflict && r.verdict !== "FLAT");
     const cleanRows = oos.filter((r) => !r.conflict && r.verdict !== "FLAT");
     const confusion = {
@@ -709,6 +848,46 @@ export async function GET(req: NextRequest) {
       confCalibration,
       regimeSplit,
       gateSweep,
+      movement,
+      dayModel: (() => {
+        const sc = dayBlock(oos);
+        if (!sc) return null;
+        const med = (k: keyof Omit<DayModel, "residSd">) => median(foldDay.map((d) => d[k]));
+        const full = fitDayModel(
+          rows.map((r, i) => ({ r, i })).filter(({ r }) => r.dayPct !== null && r.egap !== null).map(({ r, i }) => ({
+            egap: r.egap as number,
+            crude: kCrude >= 0 ? X[i]![kCrude] ?? null : null,
+            inr: kInr >= 0 ? X[i]![kInr] ?? null : null,
+            day: r.dayPct as number,
+            band: bandOf(i),
+          }))
+        );
+        const resid = (bk: string) => {
+          const rs = oos.filter((r) => (r.regime === "CALM" ? "CALM" : "REST") === bk && r.dexp != null && r.dayPct !== null)
+            .map((r) => (r.dayPct as number) - (r.dexp as number));
+          if (rs.length < 3) return { sd: null as number | null, n: rs.length };
+          const m = rs.reduce((a, v) => a + v, 0) / rs.length;
+          return { sd: round3(Math.sqrt(rs.reduce((a, v) => a + (v - m) ** 2, 0) / (rs.length - 1))), n: rs.length };
+        };
+        return {
+          ...sc,
+          gate: DAY_GATE,
+          inSample: dayBlock(rows),
+          coefs: (["intercept", "gapSlope", "crude", "inr"] as const).map((k) => ({
+            key: k,
+            label: k === "intercept" ? "INTERCEPT" : k === "gapSlope" ? "× GAP FORECAST" : k === "crude" ? "× CRUDE MOVE" : "× USDINR MOVE",
+            shipped: DAY_MODEL[k],
+            measured: med(k),
+            refit: full ? round3(full[k]) : null,
+          })),
+          bands: (["CALM", "REST"] as const).map((bk) => {
+            const r = resid(bk);
+            const shipped = DAY_MODEL.residSd[bk]!;
+            return { key: bk, n: r.n, residSdShipped: shipped, residSdMeasured: r.sd, driftPct: r.sd === null ? null : round2(((r.sd - shipped) / shipped) * 100) };
+          }),
+          note: "DAY = PRIOR CLOSE -> CLOSE. THE DAY MODEL IS REFITTED ON EVERY FOLD FROM THAT FOLD'S OWN GAP FORECAST, AND SCORED ONLY ON LATER SESSIONS. GAP ONLY = THE GAP FORECAST USED AS A DAY FORECAST, ON THE SAME ROWS.",
+        };
+      })(),
       egapMin: EGAP_MIN,
       confusion,
       conflict: {

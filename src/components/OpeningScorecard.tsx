@@ -9,7 +9,7 @@
 import { useMemo, useState } from "react";
 import { Cell, f2, f3, toneClass } from "./OpeningDesk";
 import { ExportButton } from "./ExportKit";
-import type { HeadlineWire, HistoryWire } from "./OpeningDesk";
+import type { HeadlineWire, HistoryWire, MoveRowWire } from "./OpeningDesk";
 
 const VERDICT_TEXT: Record<string, string> = {
   GREEN: "GAP UP", RED: "GAP DOWN", FLAT: "STAND ASIDE", NO_DATA: "NO CALL",
@@ -140,6 +140,211 @@ const edge = o.dirSignPct !== null && o.dirBasePct !== null ? o.dirSignPct - o.d
           {h._meta.limits.map((l, i) => <li key={i} className="muted">{l}</li>)}
         </ul>
       </div>
+    </div>
+  );
+}
+
+/**
+ * The day model's scorecard — the second model has to beat the first on the
+ * same rows, and its probability is graded as a probability.
+ */
+function DayModelScorecard({ h }: { h: HistoryWire }) {
+  const d = h.dayModel;
+  if (!d) return null;
+  const shipped = d.gates.find((g) => Math.abs(g.gate - d.gate) < 1e-9) ?? d.gates[0]!;
+  const better = (a: number | null, b: number | null, lowerWins = false) =>
+    a === null || b === null ? "" : (lowerWins ? a < b - 0.0005 : a > b + 0.0005) ? "pos" : (lowerWins ? a > b + 0.0005 : a < b - 0.0005) ? "neg" : "";
+  const p2 = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}%`);
+  const s2 = (v: number | null) => (v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
+  return (
+    <div className="panel panel-glow">
+      <p className="p-head">Day model scorecard — the close vs the prior close, out-of-sample · {d.n} sessions from {d.from}</p>
+      <div className="cells">
+        <Cell lbl="Forecast r vs day" val={d.corr?.toFixed(3) ?? "—"} sub={`GAP FORECAST ALONE ${d.gapOnlyCorr?.toFixed(3) ?? "—"}`} cls={better(d.corr, d.gapOnlyCorr)} />
+        <Cell lbl="Brier on P(close up)" val={d.brier.toFixed(3)} sub={`GAP ALONE ${d.gapOnlyBrier.toFixed(3)} · COIN ${d.baseBrier.toFixed(3)}`} cls={better(d.brier, d.gapOnlyBrier, true)} />
+        <Cell lbl={`Day calls at ±${d.gate.toFixed(2)}%`} val={String(shipped.calls)} sub={`GAP CALLS ${shipped.gapOnly.calls}`} cls={better(shipped.calls, shipped.gapOnly.calls)} />
+        <Cell lbl="Closed on called side" val={p2(shipped.hitPct)} sub={`GAP CALLS ${p2(shipped.gapOnly.hitPct)} · ${shipped.dirN} MOVED > ±${h.band}%`} />
+        <Cell lbl="Total move captured" val={s2(shipped.totalPct)} sub={`GAP CALLS ${s2(shipped.gapOnly.totalPct)}`} cls={better(shipped.totalPct, shipped.gapOnly.totalPct)} />
+        <Cell lbl="Stated vs came true" val={`${p2(d.calls.statedPct)} / ${p2(d.calls.hitPct)}`} sub={`${d.calls.n} DAY CALLS · P(HIT) AS PUBLISHED`} />
+        <Cell lbl="RMSE gain" val={d.rmseGainPct === null ? "—" : `${d.rmseGainPct.toFixed(1)}%`} sub={`${d.rmseModel.toFixed(3)} vs ${d.rmseBase.toFixed(3)}% BASE RATE`} />
+        <Cell lbl="Stability" val={`${d.halves.first?.toFixed(2) ?? "—"} → ${d.halves.second?.toFixed(2) ?? "—"}`} sub="r, FIRST HALF → SECOND HALF" cls={(d.halves.second ?? 0) < 0.4 ? "neg" : ""} />
+      </div>
+
+      <div className="pre-cols" style={{ marginTop: 12 }}>
+        <div className="scrollx">
+          <p className="p-head">Every gate — day model vs gap forecast alone</p>
+          <table className="plain">
+            <thead>
+              <tr>
+                <th>GATE</th>
+                <th style={{ textAlign: "right" }}>CALLS</th><th style={{ textAlign: "right" }}>HIT</th><th style={{ textAlign: "right" }}>TOTAL</th>
+                <th style={{ textAlign: "right" }}>GAP CALLS</th><th style={{ textAlign: "right" }}>HIT</th><th style={{ textAlign: "right" }}>TOTAL</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.gates.map((g) => (
+                <tr key={g.gate} style={Math.abs(g.gate - d.gate) < 1e-9 ? { background: "color-mix(in srgb, var(--amber) 6%, transparent)" } : undefined}>
+                  <td><strong>±{g.gate.toFixed(2)}%</strong></td>
+                  <td style={{ textAlign: "right" }}>{g.calls}</td>
+                  <td style={{ textAlign: "right" }}><PctCell v={g.hitPct} n={g.dirN} /></td>
+                  <td style={{ textAlign: "right" }} className={better(g.totalPct, g.gapOnly.totalPct)}>{s2(g.totalPct)}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{g.gapOnly.calls}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{p2(g.gapOnly.hitPct)}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{s2(g.gapOnly.totalPct)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="scrollx">
+          <p className="p-head">Calibration — stated P(close up) vs closed up</p>
+          <table className="plain">
+            <thead><tr><th>BUCKET</th><th style={{ textAlign: "right" }}>N</th><th style={{ textAlign: "right" }}>STATED</th><th style={{ textAlign: "right" }}>CLOSED UP</th></tr></thead>
+            <tbody>
+              {d.buckets.map((b) => (
+                <tr key={b.label}>
+                  <td><strong>{b.label}</strong></td>
+                  <td style={{ textAlign: "right" }} className="faint">{b.n}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{p2(b.statedPct)}</td>
+                  <td style={{ textAlign: "right" }}><PctCell v={b.upPct} n={b.n} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="pre-cols" style={{ marginTop: 12 }}>
+        <div className="scrollx">
+          <p className="p-head">Coefficients — shipped vs this rebuild</p>
+          <table className="plain">
+            <thead><tr><th>TERM</th><th style={{ textAlign: "right" }}>SHIPPED</th><th style={{ textAlign: "right" }}>REFIT, ALL</th><th style={{ textAlign: "right" }}>MEDIAN OF FOLDS</th></tr></thead>
+            <tbody>
+              {d.coefs.map((c) => (
+                <tr key={c.key}>
+                  <td><strong>{c.label}</strong></td>
+                  <td style={{ textAlign: "right" }}>{c.shipped.toFixed(3)}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{c.refit?.toFixed(3) ?? "—"}</td>
+                  <td style={{ textAlign: "right" }} className="faint">{c.measured?.toFixed(3) ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="scrollx">
+          <p className="p-head">Error bands — σ of the day forecast</p>
+          <table className="plain">
+            <thead><tr><th>BAND</th><th style={{ textAlign: "right" }}>N</th><th style={{ textAlign: "right" }}>σ SHIPPED</th><th style={{ textAlign: "right" }}>σ MEASURED</th><th style={{ textAlign: "right" }}>DRIFT</th></tr></thead>
+            <tbody>
+              {d.bands.map((b) => (
+                <tr key={b.key}>
+                  <td><strong>{b.key}</strong></td>
+                  <td style={{ textAlign: "right" }} className="faint">{b.n}</td>
+                  <td style={{ textAlign: "right" }}>{b.residSdShipped.toFixed(3)}%</td>
+                  <td style={{ textAlign: "right" }}>{b.residSdMeasured === null ? "—" : `${b.residSdMeasured.toFixed(3)}%`}</td>
+                  <td style={{ textAlign: "right" }} className={b.driftPct === null ? "faint" : Math.abs(b.driftPct) > 20 ? "neg" : "pos"}>{b.driftPct === null ? "—" : `${b.driftPct >= 0 ? "+" : ""}${b.driftPct.toFixed(1)}%`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
+        <strong className="muted">READ IT STRAIGHT.</strong> THE DAY MODEL IS THE GAP FORECAST RESCALED FOR THE CLOSE, PLUS
+        CRUDE AND THE RUPEE. IT EARNS ITS PLACE ONLY WHERE THE GREEN CELLS ABOVE SAY SO: WHERE r AND BRIER TIE WITH THE
+        GAP FORECAST, IT IS NOT A BETTER PREDICTOR — IT IS A PROBABILITY STATED FOR THE CLOSE INSTEAD OF THE OPEN, AND A
+        GATE THAT CALLS MORE SESSIONS. A SECOND-HALF r FAR BELOW THE FIRST MEANS THE OVERNIGHT EDGE ON THE DAY HAS BEEN
+        WEAKER LATELY.
+      </p>
+      <p className="faint" style={{ fontSize: 10.5, margin: "6px 0 0" }}>
+        IN-SAMPLE r {d.inSample?.corr?.toFixed(3) ?? "—"} · BRIER {d.inSample?.brier.toFixed(3) ?? "—"} — PRINTED SO THE OUT-OF-SAMPLE GAP IS VISIBLE. {d.note}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Price movement — the question a trader actually asks of a gap call: did the
+ * session end up on the called side, how much did it pay, and does the move
+ * keep going after the open? Graded per gate, beside the previous engine.
+ */
+function PriceMovement({ h }: { h: HistoryWire }) {
+  const mv = h.movement;
+  if (!mv?.gates?.length) return null;
+  const pc = (v: number | null, n: number) =>
+    v === null || n < MIN_N ? <span className="faint" title={`n=${n}`}>n/a</span> : <span className={v > 55 ? "pos" : v < 45 ? "neg" : ""}>{v.toFixed(1)}%</span>;
+  const mvp = (v: number | null) => <span className={toneClass(v)}>{v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`}</span>;
+  const total = (r: { calls: number; dayCapturedPct: number | null }) => (r.dayCapturedPct === null ? null : r.calls * r.dayCapturedPct);
+  const shipped = mv.gates.find((g) => Math.abs(g.gate - h.egapMin) < 1e-9) ?? mv.gates[0]!;
+  const tNew = total(shipped), tOld = total(mv.legacy);
+  const rows: Array<{ k: string; r: MoveRowWire; live?: boolean; legacy?: boolean }> = [
+    ...mv.gates.map((g) => ({ k: `±${g.gate.toFixed(2)}%`, r: g, live: Math.abs(g.gate - h.egapMin) < 1e-9 })),
+    { k: `PREVIOUS ±${mv.legacy.gate.toFixed(2)}%`, r: mv.legacy, legacy: true },
+  ];
+  return (
+    <div className="panel">
+      <p className="p-head">Price movement — what a published call was worth on the day, out-of-sample</p>
+      <div className="cells">
+        <Cell
+          lbl="Day closed on called side"
+          val={shipped.dayHitPct === null ? "n/a" : `${shipped.dayHitPct.toFixed(1)}%`}
+          sub={`${shipped.dayN} CALLS THAT MOVED > ±${h.band}% · SHIPPED GATE`}
+          cls="pos"
+        />
+        <Cell lbl="Mean move captured" val={shipped.dayCapturedPct === null ? "—" : `${shipped.dayCapturedPct >= 0 ? "+" : ""}${shipped.dayCapturedPct.toFixed(2)}%`} sub="PRIOR CLOSE → CLOSE, CALLED DIRECTION" cls={toneClass(shipped.dayCapturedPct)} />
+        <Cell
+          lbl="Total move captured"
+          val={tNew === null ? "—" : `${tNew >= 0 ? "+" : ""}${tNew.toFixed(1)}%`}
+          sub={`PREVIOUS ENGINE ${tOld === null ? "—" : `${tOld >= 0 ? "+" : ""}${tOld.toFixed(1)}%`} · SAME SESSIONS`}
+          cls={tNew !== null && tOld !== null && tNew > tOld ? "pos" : ""}
+        />
+        <Cell
+          lbl="After the open"
+          val={shipped.intradayHitPct === null ? "n/a" : `${shipped.intradayHitPct.toFixed(1)}%`}
+          sub="OPEN → CLOSE KEPT GOING THE CALLED WAY · A COIN"
+          cls="faint"
+        />
+      </div>
+      <div className="scrollx" style={{ marginTop: 10 }}>
+        <table className="plain">
+          <thead>
+            <tr>
+              <th>GATE</th>
+              <th style={{ textAlign: "right" }}>CALLS</th>
+              <th style={{ textAlign: "right" }}>DAY HIT</th>
+              <th style={{ textAlign: "right" }}>DAY MOVE</th>
+              <th style={{ textAlign: "right" }}>OF WHICH GAP</th>
+              <th style={{ textAlign: "right" }}>AFTER-OPEN HIT</th>
+              <th style={{ textAlign: "right" }}>AFTER-OPEN MOVE</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ k, r, live, legacy }) => (
+              <tr key={k} style={live ? { background: "color-mix(in srgb, var(--amber) 6%, transparent)" } : legacy ? { borderTop: "1px solid var(--grid)" } : undefined}>
+                <td>
+                  <strong className={legacy ? "faint" : ""}>{k}</strong>
+                  {live && <span className="badge fnc" style={{ marginLeft: 6 }}>SHIPPED</span>}
+                </td>
+                <td style={{ textAlign: "right" }}>{r.calls}</td>
+                <td style={{ textAlign: "right" }}>{pc(r.dayHitPct, r.dayN)}</td>
+                <td style={{ textAlign: "right" }}>{mvp(r.dayCapturedPct)}</td>
+                <td style={{ textAlign: "right" }} className="faint">{r.gapCapturedPct === null ? "—" : `${r.gapCapturedPct.toFixed(2)}%`}</td>
+                <td style={{ textAlign: "right" }}>{pc(r.intradayHitPct, r.intradayN)}</td>
+                <td style={{ textAlign: "right" }}>{mvp(r.intradayCapturedPct)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>
+        <strong className="muted">THE EDGE IS THE GAP.</strong> A CALL GETS THE DAY RIGHT BECAUSE THE GAP IS MOST OF
+        THE DAY&apos;S MOVE — DAY MOVE AND OF WHICH GAP ARE NEARLY EQUAL. ONCE THE BELL HAS RUNG THE REST OF THE
+        SESSION IS A COIN, AND ON THE BIGGEST CALLS IT FADES SLIGHTLY. A DEDICATED CLOSE-TO-CLOSE MODEL ON THE SAME
+        LEGS, AND THE FIRST HOUR&apos;S DIRECTION, WERE BOTH TESTED AND DID NO BETTER, SO THE DESK DOES NOT PUBLISH AN
+        INTRADAY CALL. A STRICTER GATE BUYS DAY ACCURACY AT THE COST OF CALLS.
+      </p>
+      <p className="faint" style={{ fontSize: 10.5, margin: "6px 0 0" }}>{mv.note}</p>
     </div>
   );
 }
@@ -789,6 +994,8 @@ export function ScorecardPanels({ h }: { h: HistoryWire }) {
         </div>
         <p className="muted" style={{ fontSize: 11, margin: "8px 0 0" }}>{t?.transfer ?? ""}</p>
       </div>
+      <DayModelScorecard h={h} />
+      <PriceMovement h={h} />
       <ProvenancePanel h={h} />
       <ConfidenceCalibration h={h} />
       <LegEvidenceTable h={h} />

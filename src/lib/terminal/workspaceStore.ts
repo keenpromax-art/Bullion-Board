@@ -2,6 +2,8 @@
 // Mirrors BBG saved monitor layouts. Panels reference desk+symbol only —
 // never math. Keys are namespaced under bb.workspace.*.
 
+import { userStorage } from "@/lib/profiles";
+
 export interface PanelSpec {
   id: string; // uuid-ish, stable per panel
   funcId: string; // module id ("70","12","110",...) or pseudo ("DIR","NOTE")
@@ -82,7 +84,7 @@ export function uid(): string {
 function read<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = userStorage.getItem(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -93,7 +95,7 @@ function read<T>(key: string, fallback: T): T {
 function write(key: string, val: unknown): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(val));
+    userStorage.setItem(key, JSON.stringify(val));
   } catch {
     /* quota — ignore */
   }

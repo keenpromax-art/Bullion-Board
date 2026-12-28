@@ -5,6 +5,7 @@ import { streamChat, DEFAULT_MODEL, aiSystem, type ChatMessage } from "@/lib/ai"
 import { useFreeModels } from "@/lib/useFreeModels";
 import { store } from "@/lib/store";
 import { MODULE_MAP } from "@/lib/modules";
+import { userStorage } from "@/lib/profiles";
 
 interface Msg {
   role: "user" | "assistant";
@@ -28,7 +29,7 @@ const now = () => {
 function loadSessions(): Session[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem("iss.ai.sessions");
+    const raw = userStorage.getItem("iss.ai.sessions");
     const arr = raw ? JSON.parse(raw) : [];
     return Array.isArray(arr) ? arr : [];
   } catch {
@@ -59,15 +60,8 @@ function deskLabel(): string {
   return mod ? `#${m[1]} ${mod.label.toUpperCase()}` : `MODULE ${m[1]}`;
 }
 
-export const AI_TOGGLE_EVENT = "iss:toggle-ai";
-
-export function toggleAIChat(): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(AI_TOGGLE_EVENT));
-}
-
-export default function AIChat() {
-  const [open, setOpen] = useState(false);
+/** The panel itself. RootServices holds the button and downloads this on first use. */
+export default function AIChat({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [input, setInput] = useState("");
@@ -82,24 +76,11 @@ const { models: freeModels } = useFreeModels();
     setSessions(loadSessions());
     setModel(store.getORModel());
     setTicker(store.getTicker());
-    function onKey(e: KeyboardEvent) {
-      const el = document.activeElement as HTMLElement | null;
-      const typing = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
-      if (e.key === "?" && !typing) {
-        e.preventDefault();
-        setOpen((o) => !o);
-      }
-      if (e.key === "Escape") setOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    const onToggle = () => setOpen((o) => !o);
-    window.addEventListener(AI_TOGGLE_EVENT, onToggle);
-    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener(AI_TOGGLE_EVENT, onToggle); };
   }, []);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem("iss.ai.sessions", JSON.stringify(sessions.slice(-20)));
+      userStorage.setItem("iss.ai.sessions", JSON.stringify(sessions.slice(-20)));
     } catch { /* quota */ }
   }, [sessions]);
 
@@ -199,9 +180,6 @@ const { models: freeModels } = useFreeModels();
 
   return (
     <>
-      <button className="ai-fab" onClick={() => setOpen((o) => !o)} title="Desk chat (?)">
-        {open ? "✕" : "◈ AI"}
-      </button>
       {open && (
         <div className="ai-dock">
           <div className="ai-head">
@@ -214,7 +192,7 @@ const { models: freeModels } = useFreeModels();
               {freeModels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
             <button className="ghost" style={{ padding: "4px 10px" }} onClick={newChat} title="New session">+</button>
-            <button className="ghost" style={{ padding: "4px 10px" }} onClick={() => setOpen(false)}>✕</button>
+            <button className="ghost" style={{ padding: "4px 10px" }} onClick={onClose}>✕</button>
           </div>
 
           {sessions.length > 1 && (

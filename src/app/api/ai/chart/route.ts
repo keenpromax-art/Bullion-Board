@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { aiSystem } from "@/lib/ai";
+import { AiError, AI_DOWN, askModels } from "@/lib/aiServer";
 
 // Grounded chart commentary.
 //
@@ -20,9 +21,9 @@ import { aiSystem } from "@/lib/ai";
 // Cheap on purpose: no cache header, small max_tokens, one round trip. It is
 // user-initiated (a button), not automatic, so cost is bounded by clicks.
 
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const maxDuration = 120;
 
-export interface ChartSeriesIn {
+interface ChartSeriesIn {
   label: string;
   values: (number | null)[];
   /** Optional pre-computed volatility for the series, e.g. realised vol %. */
@@ -124,15 +125,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const key = (body.apiKey || "").trim() || process.env.OPENROUTER_API_KEY || "";
-  if (!key) {
-    return NextResponse.json(
-      { error: "No OpenRouter key — add your own in Settings, or set OPENROUTER_API_KEY on the server." },
-      { status: 401 }
-    );
-  }
-  const usingOwnKey = !!(body.apiKey || "").trim();
-
   const series = (body.series ?? []).filter((s) => s && Array.isArray(s.values));
   if (!series.length) {
     return NextResponse.json({ error: "No series supplied" }, { status: 400 });
@@ -176,8 +168,6 @@ export async function POST(req: NextRequest) {
     `${body.context ? `ON SCREEN: ${body.context}\n` : ""}` +
     `\n${lines.join("\n\n")}`;
 
-  const model = body.model || process.env.OPENROUTER_MODEL || "nvidia/nemotron-3-super-120b-a12b:free";
-
   // Free models are REASONING models. Nemotron 3 emitted 464 characters of
   // hidden reasoning before writing a single visible word, so the original
   // max_tokens of 180 was spent before the answer existed — the API returned
@@ -186,104 +176,28 @@ export async function POST(req: NextRequest) {
   // larger models, whose scratchpads run past 1,000 characters before they
   // answer. 1200 covers the worst free model seen; the strip itself is three
   // lines and the prompt says so, so this is headroom, not a long answer.
-  const max_tokens = 1200;
+  const maxTokens = 1200;
 
-  /**
-   * Fallback chain. The free tier rate-limits PER MODEL and gates some models
-   * outright, so a single model makes this feature look broken rather than busy.
-   *
-   * Every entry below was probed against /chat/completions on the day this was
-   * written. Two free models were REMOVED from the chain because they answer 403
-   * with "only available on agentic harnesses" — `thinkingmachines/inkling` and
-   * `thinkingmachines/inkling-small`. They are listed in /api/ai/models, because
-   * that route reports the catalogue as published rather than as filtered by what
-   * this particular app can use, and picking one simply fails honestly.
-   *
-   * Ordered across different vendors on purpose: the limit is per model, so two
-   * models behind one provider throttle together.
-   */
-  const chain = Array.from(new Set([
-    model,
-    "nvidia/nemotron-3-super-120b-a12b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "dots-studio/dots-3-note-preview:free",
-    "apodex/apodex-1.1-mini:free",
-    "inclusionai/ling-3.0-flash-sante:free",
-    "cohere/north-mini-code:free",
-    "liquid/lfm-2.5-2.6b:free",
-  ]));
-  const tried: string[] = [];
-
-  for (const m of chain) {
-    tried.push(m);
-    try {
-      const r = await fetch(OPENROUTER_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${key}`,
-          "HTTP-Referer": req.headers.get("origin") ?? "https://localhost",
-          "X-Title": "Bullion Board",
-        },
-        signal: AbortSignal.timeout(30000),
-        body: JSON.stringify({
-          model: m,
-          temperature: 0.2,
-          max_tokens,
-          messages: [
-            { role: "system", content: aiSystem.chartComment(body.desk) },
-            { role: "user", content: user },
-          ],
-        }),
-      });
-
-      if (!r.ok) {
-        // Per-model conditions worth retrying elsewhere rather than reporting as
-        // a dead feature:
-        //   429 — free-tier rate limit
-        //   404 — model has left the catalogue
-        //   403 — model is gated to other harnesses. `thinkingmachines/inkling`
-        //          answers 403 with "only available on agentic harnesses", which
-        //          is a property of THAT model, not of this request.
-        // A 401 is different: that is the key, and retrying cannot fix it.
-        if (r.status === 429 || r.status === 404 || r.status === 403) continue;
-        const t = await r.text();
-        return NextResponse.json({ error: `OpenRouter ${r.status}: ${t.slice(0, 300)}` }, { status: 502 });
-      }
-
-      const j: any = await r.json();
-      const raw: string = j?.choices?.[0]?.message?.content ?? "";
-      // Gated, not trusted: empty content is one failure mode (reasoning ate the
-      // whole budget) and a leaked scratchpad is the other. Both mean "this model
-      // did not answer", so both fall through to the next entry in the chain.
-      const text = sanitise(raw);
-      if (!text) continue;
-
-      return NextResponse.json({
-        ok: true,
-        text,
-        model: j?.model ?? m,
-        // Which credential actually answered. Useful when a user has both set:
-        // if the strip keeps working after CLEARING their key, the server default
-        // was covering for a broken one.
-        keySource: usingOwnKey ? "YOUR KEY" : "SERVER KEY",
-        stats: computed.map((c) => ({ label: c.label, ...c.st })),
-      });
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "AI commentary failed";
-      // A timeout on one model is worth trying the next; a hard auth failure is
-      // not, and re-reporting it on every model would just triple the latency.
-      if (/abort|timeout/i.test(msg)) continue;
-      return NextResponse.json({ error: msg }, { status: 502 });
-    }
+  try {
+    const a = await askModels({
+      apiKey: body.apiKey, model: body.model, temperature: 0.2, maxTokens, accept: sanitise,
+      origin: req.headers.get("origin"), signal: req.signal,
+      messages: [
+        { role: "system", content: aiSystem.chartComment(body.desk) },
+        { role: "user", content: user },
+      ],
+    });
+    return NextResponse.json({
+      ok: true,
+      text: a.text,
+      model: a.model,
+      // Which credential actually answered. Useful when a user has both set:
+      // if the strip keeps working after CLEARING their key, the server default
+      // was covering for a broken one.
+      keySource: a.ownKey ? "YOUR KEY" : "SERVER KEY",
+      stats: computed.map((c) => ({ label: c.label, ...c.st })),
+    });
+  } catch (e: unknown) {
+    return NextResponse.json({ error: e instanceof AiError ? e.message : AI_DOWN }, { status: e instanceof AiError ? e.status : 502 });
   }
-
-  return NextResponse.json(
-    {
-      error: `NO FREE MODEL ANSWERED — tried ${tried.length} (${tried.map((t) => t.split("/").pop()).join(", ")}). THE FREE TIER IS RATE-LIMITED; TRY AGAIN IN A MOMENT.`,
-      tried,
-    },
-    { status: 502 }
-  );
 }

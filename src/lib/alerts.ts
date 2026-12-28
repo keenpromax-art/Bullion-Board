@@ -143,7 +143,8 @@ export type Verdict = { hit: true; detail: string } | { hit: false; gap?: string
 export function evaluate(a: Alert, d: AlertData, today: string): Verdict {
   const gap = (g: string): Verdict => ({ hit: false, gap: g });
   const no: Verdict = { hit: false };
-  const since = a.lastHit ? new Date(a.lastHit + 5.5 * 3600_000).toISOString().slice(0, 10) : a.created.slice(0, 10);
+  // India's date: before 05:30 the UTC one is still yesterday.
+  const since = new Date((a.lastHit ?? (Date.parse(a.created) || 0)) + 5.5 * 3600_000).toISOString().slice(0, 10);
 
   switch (a.kind) {
     case "above": case "below": case "pct_up": case "pct_down": {

@@ -99,7 +99,7 @@ export default function EventsPage() {
         <div className="panel panel-glow">
           <p className="p-head">History &amp; actions — {symbol}</p>
           <div className="toolbar">
-            <input className="box" value={input} onChange={(e) => setInput(e.target.value.toUpperCase())} />
+            <input className="box" aria-label="Symbol" value={input} onChange={(e) => setInput(e.target.value.toUpperCase())} />
             <button className="btn" onClick={() => { const s = normalizeTicker(input); setSymbol(s); run(s, range); }}>RUN</button>
             {(["HIST", "DVD", "SPLIT"] as Tab[]).map((t) => (
               <button key={t} className={`pill${tab === t ? " active" : ""}`} onClick={() => setTab(t)}>{t === "HIST" ? "PRICES" : t === "DVD" ? `DIVIDENDS${ev ? ` · ${ev.ttmYieldPct}% TTM` : ""}` : `SPLITS${ev?.splits?.length ? ` · ${ev.splits.length}` : ""}`}</button>

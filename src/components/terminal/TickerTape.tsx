@@ -253,9 +253,9 @@ export default function TickerTape({ onPick, onFeed, onScore }: {
             onClick={onScore}
             disabled={!onScore}
             title={v === null ? "Opening call — loading" : `Pre-open call ${label} — open the Opening desk (PRE)`}
-            aria-label={`Opening market call ${label}`}
+            aria-label={`OPEN ${label}, opening market call`}
           >
-            <span className="sym">OPEN</span>
+            <span className="sym">OPEN</span>{" "}
             {v === null
               ? <span className="faint">—</span>
               : <span className={green && !flat ? "up" : red && !flat ? "down" : "flat"}>{label}</span>}

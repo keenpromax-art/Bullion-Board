@@ -15,6 +15,7 @@ import { buildPlan, type SessionRead } from "@/lib/orderflow";
 import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { useDeskFetch } from "@/lib/useDeskFetch";
 import { DeskError, ResolutionNote } from "./DeskOutput";
+import PlotSvg from "@/components/PlotSvg";
 
 function KV({ k, v, cls, explain }: { k: string; v: string; cls?: string; explain?: boolean }) {
   return <div className="kv"><span className="muted" data-explain={explain ? k : undefined}>{k}</span><strong className={cls}>{v}</strong></div>;
@@ -1369,7 +1370,7 @@ export function ForecastDesk({ symbol }: { symbol: string }) {
       </div>
       <div>
         <p className="p-head">Fan — last {HIST}D + {H}D ahead · amber = median · blue = trend · purple = mean-rev</p>
-        <svg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
+        <PlotSvg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
           <polygon points={bandPoly(p90s, p10s)} fill="color-mix(in srgb, var(--amber) 13%, transparent)" />
           <polygon points={bandPoly(p75s, p25s)} fill="color-mix(in srgb, var(--amber) 22%, transparent)" />
           <polyline points={line(hist, 0)} fill="none" stroke="var(--text)" strokeWidth="1.4" />
@@ -1380,7 +1381,7 @@ export function ForecastDesk({ symbol }: { symbol: string }) {
           <text x={Math.min(X(HIST + H - 1) - 4, W - 120)} y={Math.max(Y(ens.tgt) - 8, 12)} fontSize="11" fill="var(--green)" fontWeight="700" textAnchor="end">{inr(ens.tgt)}</text>
           <text x="4" y={Hh - 4} fontSize="9" fill="var(--faint)">{eng.dates[eng.dates.length - HIST] ?? ""}</text>
           <text x={W - 4} y={Hh - 4} fontSize="9" fill="var(--faint)" textAnchor="end">T+{H}</text>
-        </svg>
+        </PlotSvg>
       </div>
       <div className="panel">
         <p className="p-head">Models — {H}D target · inverse-MAE weights from backtest</p>
@@ -1789,7 +1790,7 @@ export function ArimaLstmDesk({ symbol }: { symbol: string }) {
       </div>
       <div>
         <p className="p-head">Fan — last {HIST}D + {H}D ahead · amber = AR median · blue = SES · grey = drift</p>
-        <svg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
+        <PlotSvg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
           <polygon points={bandPoly(seq.map((d) => eng.bands[d - 1].p90), seq.map((d) => eng.bands[d - 1].p10))} fill="color-mix(in srgb, var(--amber) 13%, transparent)" />
           <polygon points={bandPoly(seq.map((d) => eng.bands[d - 1].p75), seq.map((d) => eng.bands[d - 1].p25))} fill="color-mix(in srgb, var(--amber) 22%, transparent)" />
           <polyline points={line(hist, 0)} fill="none" stroke="var(--text)" strokeWidth="1.2" />
@@ -1800,7 +1801,7 @@ export function ArimaLstmDesk({ symbol }: { symbol: string }) {
           <text x={Math.min(X(HIST + H - 1) - 4, W - 120)} y={Math.max(Y(ens.tgt) - 8, 12)} fontSize="11" fill="var(--green)" fontWeight="700" textAnchor="end">{inr(ens.tgt)}</text>
           <text x="4" y={Hh - 4} fontSize="9" fill="var(--faint)">{eng.dates[eng.dates.length - HIST] ?? ""}</text>
           <text x={W - 4} y={Hh - 4} fontSize="9" fill="var(--faint)" textAnchor="end">T+{H}</text>
-        </svg>
+        </PlotSvg>
       </div>
       <div className="panel">
         <p className="p-head">Models — {H}D target · inverse-MAE meta weights</p>
@@ -1998,7 +1999,7 @@ export function VolFrameworkDesk({ symbol }: { symbol: string }) {
       </div>
       <div className="panel">
         <p className="p-head">HV term structure — {eng.compressing ? "BACKWARDATION (SHORT HOT)" : "CONTANGO (CALM FRONT)"} · EWMA {eng.ewNow.toFixed(1)}%</p>
-        <svg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
+        <PlotSvg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
           <polyline points={eng.term.map((t, i) => `${TX(i).toFixed(1)},${TY(t.v).toFixed(1)}`).join(" ")} fill="none" stroke="var(--amber)" strokeWidth="1.8" />
           {eng.term.map((t, i) => (
             <g key={t.w}>
@@ -2009,7 +2010,7 @@ export function VolFrameworkDesk({ symbol }: { symbol: string }) {
           ))}
           <line x1="0" x2={W} y1={TY(eng.ewNow)} y2={TY(eng.ewNow)} stroke="var(--cyan)" strokeWidth="1" strokeDasharray="5 3" />
           <text x={W - 4} y={TY(eng.ewNow) - 5} fontSize="10" fill="var(--cyan)" textAnchor="end">EWMA {eng.ewNow.toFixed(1)}</text>
-        </svg>
+        </PlotSvg>
       </div>
       <div className="duo">
         <div className="panel">
@@ -2256,19 +2257,19 @@ export function GarchDesk({ symbol }: { symbol: string }) {
       </div>
       <div className="panel">
         <p className="p-head">Conditional vol — 1Y · GARCH(1,1) α {eng.alpha.toFixed(3)} β {eng.beta.toFixed(3)}</p>
-        <svg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
+        <PlotSvg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
           <line x1="0" x2={W} y1={CY(eng.uncond)} y2={CY(eng.uncond)} stroke="var(--faint)" strokeWidth="1" strokeDasharray="5 3" />
           <polyline points={tail.map((vv, i) => `${CX(i).toFixed(1)},${CY(vv).toFixed(1)}`).join(" ")} fill="none" stroke="var(--amber)" strokeWidth="1.6" />
           <circle cx={W - 4} cy={CY(eng.condNow)} r="3" fill={eng.regime === "ELEVATED" ? "var(--red)" : eng.regime === "DEPRESSED" ? "var(--green)" : "var(--amber)"} />
           <text x={W - 8} y={CY(eng.uncond) - 5} fontSize="10" fill="var(--faint)" textAnchor="end">UNCOND {eng.uncond.toFixed(1)}</text>
           <text x="4" y={Hh - 4} fontSize="9" fill="var(--faint)">-1Y</text>
           <text x={W - 4} y={Hh - 4} fontSize="9" fill="var(--faint)" textAnchor="end">NOW {eng.condNow.toFixed(1)}</text>
-        </svg>
+        </PlotSvg>
       </div>
       <div className="duo">
         <div className="panel">
           <p className="p-head">Forward curve — expected vol by tenor</p>
-          <svg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
+          <PlotSvg viewBox={`0 0 ${W} ${Hh}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none">
             <line x1="0" x2={W} y1={FY(eng.uncond)} y2={FY(eng.uncond)} stroke="var(--faint)" strokeWidth="1" strokeDasharray="5 3" />
             <polyline points={FW.map((f, i) => `${FX(i).toFixed(1)},${FY(f.v).toFixed(1)}`).join(" ")} fill="none" stroke="var(--cyan)" strokeWidth="1.8" />
             {FW.map((f, i) => (
@@ -2278,7 +2279,7 @@ export function GarchDesk({ symbol }: { symbol: string }) {
                 <text x={FX(i)} y={Hh - 4} fontSize="9" fill="var(--faint)" textAnchor="middle">{f.k}D</text>
               </g>
             ))}
-          </svg>
+          </PlotSvg>
           <table className="plain" style={{ marginTop: 8 }}>
             <thead><tr><th>TENOR</th><th style={{ textAlign: "right" }}>EXP VOL</th></tr></thead>
             <tbody>

@@ -1,12 +1,55 @@
-// FRED keyed API helpers — free key at https://fred.stlouisfed.org/docs/api/api_key.html
-// Keyless CSVs (used by /api/macro values) keep working without one; the key
-// unlocks series search + official metadata (titles, units, frequency).
+// FRED API helpers. Every call uses the READER'S OWN key (free, no card:
+// https://fred.stlouisfed.org/docs/api/api_key.html). FRED's terms forbid storing,
+// caching or archiving its data, so nothing here is kept: no server key, no data
+// cache, no database. Do not add `revalidate` or a memory cache to these calls.
+// https://fred.stlouisfed.org/docs/api/terms_of_use.html
 
-import { retryFetch } from "./utils";
+export const FRED_KEY_NEEDED = "ADD YOUR OWN FREE FRED KEY IN SETTINGS TO SEE THIS DATA";
 
-export function fredKey(paramKey?: string | null): string {
-  return (paramKey || process.env.FRED_API_KEY || "").trim();
+/** A refusal that affects the whole request, not one series. */
+export class FredRefusal extends Error {
+  constructor(message: string, readonly status: 401 | 429, readonly retryS = 0) { super(message); }
 }
+
+const limitHit = (retryS: number) =>
+  new FredRefusal(`FRED ALLOWS 120 REQUESTS A MINUTE FOR EACH KEY. TRY AGAIN IN ${retryS}S`, 429, retryS);
+
+// ---------------- request budget ----------------
+// A route books all its calls before the first one, so a busy minute answers
+// "try again in N seconds" at once instead of half a screen. Counts only, in the
+// memory of one server copy; FRED's own 429 covers the rest.
+
+const LIMIT = 115; // of FRED's 120
+const WINDOW = 60_000;
+const used = new Map<string, number[]>();
+
+export function reserveFred(key: string, calls: number, now = Date.now()): void {
+  for (const [k, times] of used) if (now - times[times.length - 1] >= WINDOW) used.delete(k);
+  const times = (used.get(key) ?? []).filter((t) => now - t < WINDOW);
+  const over = times.length + calls - LIMIT;
+  if (over > 0) throw limitHit(Math.ceil((times[Math.min(over, times.length) - 1] + WINDOW - now) / 1000));
+  used.set(key, [...times, ...new Array<number>(calls).fill(now)]);
+}
+
+// ---------------- one call ----------------
+
+async function fredGet(path: string, params: Record<string, string | number>, key: string): Promise<any> {
+  const qs = new URLSearchParams({ file_type: "json", api_key: key });
+  for (const [k, v] of Object.entries(params)) qs.set(k, String(v));
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(`https://api.stlouisfed.org/fred/${path}?${qs}`, {
+      cache: "no-store", signal: AbortSignal.timeout(15_000),
+    });
+    if (r.ok) return r.json();
+    if (r.status === 429) throw limitHit(60);
+    if (r.status >= 500 && attempt < 1) { await new Promise((done) => setTimeout(done, 1200)); continue; }
+    const why = String((await r.json().catch(() => null))?.error_message ?? "");
+    if (/api_key/i.test(why)) throw new FredRefusal("FRED DID NOT ACCEPT YOUR FRED KEY. CHECK IT IN SETTINGS", 401);
+    throw new Error(`FRED ${path} HTTP ${r.status}`);
+  }
+}
+
+// ---------------- series ----------------
 
 export interface FredSeriesMeta {
   id: string;
@@ -17,87 +60,56 @@ export interface FredSeriesMeta {
   lastUpdated?: string;
 }
 
-export async function fredSearch(query: string, apiKey: string): Promise<FredSeriesMeta[]> {
-  const r = await retryFetch(
-    `https://api.stlouisfed.org/fred/series/search?search_text=${encodeURIComponent(query)}&api_key=${encodeURIComponent(apiKey)}&file_type=json&limit=10&order_by=popularity&sort_order=desc`,
-    { headers: { "User-Agent": "Mozilla/5.0" }, next: { revalidate: 86400 } }
-  );
-  if (!r.ok) throw new Error(`fred search ${r.status}`);
-  const j = await r.json();
-  return ((j?.seriess ?? []) as any[]).map((s) => ({
-    id: String(s.id),
-    title: String(s.title ?? s.id),
-    units: String(s.units ?? ""),
-    frequency: String(s.frequency ?? ""),
-    seasonal: String(s.seasonal_adjustment ?? ""),
-    lastUpdated: s.last_updated ? String(s.last_updated) : undefined,
-  }));
+const toMeta = (s: any, id = String(s?.id ?? "")): FredSeriesMeta => ({
+  id,
+  title: String(s?.title ?? id),
+  units: String(s?.units ?? ""),
+  frequency: String(s?.frequency ?? ""),
+  seasonal: String(s?.seasonal_adjustment ?? ""),
+  lastUpdated: s?.last_updated ? String(s.last_updated) : undefined,
+});
+
+export async function fredSearch(query: string, key: string): Promise<FredSeriesMeta[]> {
+  const j = await fredGet("series/search", { search_text: query, limit: 10, order_by: "popularity", sort_order: "desc" }, key);
+  return ((j?.seriess ?? []) as any[]).map((s) => toMeta(s));
 }
 
-export async function fredMeta(id: string, apiKey: string): Promise<FredSeriesMeta> {  const r = await retryFetch(
-    `https://api.stlouisfed.org/fred/series?series_id=${encodeURIComponent(id)}&api_key=${encodeURIComponent(apiKey)}&file_type=json`,
-    { headers: { "User-Agent": "Mozilla/5.0" }, next: { revalidate: 86400 } }
-  );
-  if (!r.ok) throw new Error(`fred meta ${r.status}`);
-  const j = await r.json();
-  const s = ((j?.seriess ?? []) as any[])[0] ?? {};
-  return {
-    id,
-    title: String(s.title ?? id),
-    units: String(s.units ?? ""),
-    frequency: String(s.frequency ?? ""),
-    seasonal: String(s.seasonal_adjustment ?? ""),
-    lastUpdated: s.last_updated ? String(s.last_updated) : undefined,
-  };
+export async function fredMeta(id: string, key: string): Promise<FredSeriesMeta> {
+  return toMeta((await fredGet("series", { series_id: id }, key))?.seriess?.[0], id);
 }
-
-// --- Economic calendar primitives (all need an API key) ---
 
 export interface FredObs { date: string; value: number }
 
-// Latest observations, newest first.
-export async function fredObservations(seriesId: string, apiKey: string, limit = 6): Promise<FredObs[]> {
-  const r = await retryFetch(
-    `https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(apiKey)}&file_type=json&limit=${limit}&sort_order=desc`,
-    { headers: { "User-Agent": "Mozilla/5.0" }, next: { revalidate: 21600 } }
-  );
-  if (!r.ok) throw new Error(`fred obs ${seriesId} ${r.status}`);
-  const j = await r.json();
-  return (((j?.observations ?? []) as any[])
-    .filter((o) => o?.value !== "." && o?.value !== undefined)
+/** Observations, newest first. `limit` counts FRED's blank holidays too. */
+export async function fredObservations(
+  id: string, key: string, opts: { limit?: number; from?: string; to?: string } = {},
+): Promise<FredObs[]> {
+  const j = await fredGet("series/observations", {
+    series_id: id, sort_order: "desc",
+    ...(opts.limit ? { limit: opts.limit } : {}),
+    ...(opts.from ? { observation_start: opts.from } : {}),
+    ...(opts.to ? { observation_end: opts.to } : {}),
+  }, key);
+  return ((j?.observations ?? []) as any[])
+    .filter((o) => String(o?.value ?? "").trim() && o.value !== ".")
     .map((o) => ({ date: String(o.date).slice(0, 10), value: Number(o.value) }))
-    .filter((o) => o.date.length >= 8 && isFinite(o.value)));
+    .filter((o) => o.date.length >= 8 && isFinite(o.value));
 }
 
-const releaseIdCache = new Map<string, { ts: number; id: number; name: string }>();
+// ---------------- release calendar ----------------
 
-// Resolve a series to its FRED release (which owns the release calendar).
-export async function fredSeriesRelease(seriesId: string, apiKey: string): Promise<{ id: number; name: string }> {
-  const hit = releaseIdCache.get(seriesId);
-  if (hit && Date.now() - hit.ts < 7 * 86400000) return { id: hit.id, name: hit.name };
-  const r = await retryFetch(
-    `https://api.stlouisfed.org/fred/series/release?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(apiKey)}&file_type=json`,
-    { headers: { "User-Agent": "Mozilla/5.0" }, next: { revalidate: 86400 } }
-  );
-  if (!r.ok) throw new Error(`fred release ${seriesId} ${r.status}`);
-  const j = await r.json();
-  const rel = ((j?.releases ?? []) as any[])[0];
-  if (!rel?.id) throw new Error(`fred no release ${seriesId}`);
-  const out = { id: Number(rel.id), name: String(rel.name ?? "") };
-  releaseIdCache.set(seriesId, { ts: Date.now(), ...out });
-  return out;
+/** The release that owns a series, and so its calendar. */
+export async function fredSeriesRelease(id: string, key: string): Promise<{ id: number; name: string }> {
+  const rel = (await fredGet("series/release", { series_id: id }, key))?.releases?.[0];
+  if (!rel?.id) throw new Error(`FRED HAS NO RELEASE FOR ${id}`);
+  return { id: Number(rel.id), name: String(rel.name ?? "") };
 }
 
-// Release dates (past + scheduled), newest first. FRED has no times —
-// attach typical ET release times per event on the caller side.
-export async function fredReleaseDates(releaseId: number, apiKey: string, limit = 40): Promise<string[]> {
-  const r = await retryFetch(
-    `https://api.stlouisfed.org/fred/release/dates?release_id=${releaseId}&api_key=${encodeURIComponent(apiKey)}&file_type=json&include_release_dates_with_no_data=true&limit=${limit}&sort_order=desc`,
-    { headers: { "User-Agent": "Mozilla/5.0" }, next: { revalidate: 21600 } }
-  );
-  if (!r.ok) throw new Error(`fred dates ${releaseId} ${r.status}`);
-  const j = await r.json();
-  return (((j?.release_dates ?? []) as any[])
-    .map((d) => String(d.date ?? "").slice(0, 10))
-    .filter((d: string) => d.length >= 8));
+/** Release dates (past + scheduled), newest first. FRED has no times: the caller
+ *  attaches typical ET release times per event. */
+export async function fredReleaseDates(releaseId: number, key: string, limit = 40): Promise<string[]> {
+  const j = await fredGet("release/dates", {
+    release_id: releaseId, include_release_dates_with_no_data: "true", limit, sort_order: "desc",
+  }, key);
+  return ((j?.release_dates ?? []) as any[]).map((d) => String(d.date ?? "").slice(0, 10)).filter((d) => d.length >= 8);
 }

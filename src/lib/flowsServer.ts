@@ -48,6 +48,7 @@ async function oiHistory(d: Disk): Promise<{ days: OiDay[]; failed: number }> {
 
 async function build(): Promise<FlowPayload> {
   const d = await load();
+  const gaps: string[] = [];
   const [oi, file] = await Promise.all([oiHistory(d), (async () => {
     for (const date of weekdays(8)) {
       if (d.last?.date === date) return null;
@@ -55,8 +56,13 @@ async function build(): Promise<FlowPayload> {
       if (csv) return { date, rows: parseBhav(csv) };
     }
     throw new Error("NO NSE DERIVATIVES FILE IN THE LAST EIGHT WEEKDAYS");
-  })()]);
-  const gaps = oi.failed ? [`${oi.failed} DAYS OF PARTICIPANT FILES DID NOT LOAD`] : [];
+  })().catch((e: unknown) => {
+    // The last saved session still stands, dated, when NSE cannot be read.
+    if (!d.last) throw new Error(e instanceof Error && /^NSE|^NO NSE/.test(e.message) ? e.message : "NSE'S DERIVATIVES ARCHIVE DID NOT ANSWER");
+    gaps.push(`NSE'S LATEST DERIVATIVES FILE DID NOT LOAD. SHOWING ${d.last.date}`);
+    return null;
+  })]);
+  if (oi.failed) gaps.push(`${oi.failed} DAYS OF PARTICIPANT FILES DID NOT LOAD`);
   let out: FlowPayload;
   if (file) {
     const options = INDICES.flatMap((s) => indexOptions(file.rows, file.date, s) ?? []);
@@ -73,7 +79,7 @@ let building: Promise<FlowPayload> | null = null;
 export async function flowBoard(): Promise<FlowPayload> {
   const hit = fromCache<FlowPayload>("flows:board", 20 * 60_000);
   if (hit) return hit;
-  return (building ??= build().then((p) => putCache("flows:board", p)).finally(() => { building = null; }));
+  return (building ??= build().then((p) => (p.gaps.length ? p : putCache("flows:board", p))).finally(() => { building = null; }));
 }
 
 export async function cashFlows(): Promise<CashFlows> {

@@ -1,6 +1,8 @@
 // Full-NSE screener (SCRN): row shape, fields, filters and saved screens.
 // Pure, so the desk, the Droid screen and the CSV link apply one rule set.
 
+import { userStorage } from "@/lib/profiles";
+
 export interface ScreenRow {
   symbol: string; name: string; sector: string;
   price: number | null; chg: number | null;
@@ -109,13 +111,13 @@ function clean(raw: unknown): Screen | null {
 
 export function loadScreens(): Screen[] {
   try {
-    const a = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    const a = JSON.parse(userStorage.getItem(KEY) ?? "[]");
     return Array.isArray(a) ? a.map(clean).filter((x): x is Screen => !!x) : [];
   } catch { return []; }
 }
 
 export function saveScreens(list: Screen[]): boolean {
-  try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { return false; }
+  try { userStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { return false; }
 }
 
 /** Query-string form, used by the spreadsheet link: pe=0..15&dy=2.. */

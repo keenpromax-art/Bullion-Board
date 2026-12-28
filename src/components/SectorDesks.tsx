@@ -4,6 +4,7 @@ import DeskPlanGate from "@/components/DeskPlanGate";
 import { useEffect, useMemo, useState } from "react";
 import { SECTORS, sectorOf } from "@/lib/sectors";
 import { HBars, HoverTip, useHoverIndex } from "./charts";
+import PlotSvg from "@/components/PlotSvg";
 
 interface SectorRow {
   sym: string; price: number; day: number | null;
@@ -62,7 +63,7 @@ function Curve({ sec, nif, dates }: { sec: number[]; nif: number[]; dates?: stri
   const ex = sv !== null && bv !== null ? sv - bv : null;
   return (
     <div className="chart-wrap">
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none" {...bind}>
+      <PlotSvg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }} preserveAspectRatio="none" {...bind}>
         <line x1="0" x2={W} y1={Y(0)} y2={Y(0)} stroke="var(--grid)" strokeWidth="1" />
         <polyline points={pts(b)} fill="none" stroke="var(--sub)" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
         <polyline points={pts(s)} fill="none" stroke="var(--amber)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
@@ -73,7 +74,7 @@ function Curve({ sec, nif, dates }: { sec: number[]; nif: number[]; dates?: stri
             {bv !== null && <circle cx={X(hover)} cy={Y(bv)} r="3.5" fill="var(--sub)" />}
           </g>
         )}
-      </svg>
+      </PlotSvg>
       {hover !== null && sv !== null && bv !== null && ex !== null && (
         <HoverTip
           idx={hover} count={n} date={dates?.[hi2 ?? 0] ?? `BAR ${(hi2 ?? 0) + 1}/${sec.length}`}
@@ -102,7 +103,7 @@ function Quad({ rows, hot }: { rows: SectorRow[]; hot: string }) {
     <text x={x} y={y} fontSize="10" fill="var(--faint)" textAnchor="middle" fontWeight="700">{t}</text>
   );
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }}>
+    <PlotSvg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }}>
       <line x1={X(100)} x2={X(100)} y1="6" y2={H - 14} stroke="var(--grid)" />
       <line x1="8" x2={W - 8} y1={Y(100)} y2={Y(100)} stroke="var(--grid)" />
       {q((X(100) + W - 8) / 2, 20, "LEADING")}
@@ -119,7 +120,7 @@ function Quad({ rows, hot }: { rows: SectorRow[]; hot: string }) {
           </g>
         );
       })}
-    </svg>
+    </PlotSvg>
   );
 }
 

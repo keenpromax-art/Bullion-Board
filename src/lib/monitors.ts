@@ -1,6 +1,7 @@
 // Monitors (MON): saved live grids. Pure apart from load/save.
 
 import { last, rsi, sma } from "./indicators";
+import { userStorage } from "@/lib/profiles";
 
 export type MonCol = "price" | "chg" | "volx" | "rsi" | "offHi" | "vs50" | "m1" | "next" | "alert";
 export const MON_COLS: Record<MonCol, { label: string; dp: number; numeric: boolean; signed?: boolean }> = {
@@ -62,7 +63,7 @@ export const newMonitor = (name: string, symbols: string[]): Monitor => ({ name,
 
 export function loadMonitors(seed: () => string[]): MonitorBook {
   try {
-    const j = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    const j = JSON.parse(userStorage.getItem(KEY) ?? "null");
     const list: Monitor[] = (Array.isArray(j?.monitors) ? j.monitors : [])
       .filter((m: Monitor) => m && typeof m.name === "string" && Array.isArray(m.symbols))
       .map((m: Monitor) => ({
@@ -75,5 +76,5 @@ export function loadMonitors(seed: () => string[]): MonitorBook {
   return { monitors: [newMonitor("MAIN", seed())], active: 0 };
 }
 export function saveMonitors(b: MonitorBook): boolean {
-  try { localStorage.setItem(KEY, JSON.stringify(b)); return true; } catch { return false; }
+  try { userStorage.setItem(KEY, JSON.stringify(b)); return true; } catch { return false; }
 }

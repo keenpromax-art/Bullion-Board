@@ -7,6 +7,7 @@ import { CODE_TO_ID, FUNC_CODES, funcCode, parseCommand as baseParse } from "../
 import { PSEUDO_DESKS } from "./functionKeyMap";
 import { normalizeTicker } from "../utils";
 import { asLinkGroup, type LinkGroup } from "./workspaceStore";
+import { userStorage } from "@/lib/profiles";
 
 export type SpecialCommand = "MENU" | "CANCEL" | "HELP" | null;
 
@@ -192,7 +193,7 @@ export function splitChain(raw: string): string[] {
 export function loadSaved(): SavedCommand[] {
   if (typeof window === "undefined") return [];
   try {
-    const a = JSON.parse(window.localStorage.getItem(SAVED_KEY) ?? "[]");
+    const a = JSON.parse(userStorage.getItem(SAVED_KEY) ?? "[]");
     return Array.isArray(a) ? a.filter((x) => typeof x?.name === "string" && typeof x?.cmd === "string").slice(0, 40) : [];
   } catch {
     return [];
@@ -200,7 +201,7 @@ export function loadSaved(): SavedCommand[] {
 }
 
 function storeSaved(list: SavedCommand[]): boolean {
-  try { window.localStorage.setItem(SAVED_KEY, JSON.stringify(list)); return true; } catch { return false; }
+  try { userStorage.setItem(SAVED_KEY, JSON.stringify(list)); return true; } catch { return false; }
 }
 
 /** Null when every step can run, else the step that cannot. */
@@ -239,7 +240,7 @@ const HIST_KEY = "bb.workspace.cmdHistory";
 export function loadHistory(): string[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(HIST_KEY);
+    const raw = userStorage.getItem(HIST_KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? arr.filter((x) => typeof x === "string").slice(0, 50) : [];
@@ -251,7 +252,7 @@ export function loadHistory(): string[] {
 export function saveHistory(items: string[]): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(HIST_KEY, JSON.stringify(items.slice(0, 50)));
+    userStorage.setItem(HIST_KEY, JSON.stringify(items.slice(0, 50)));
   } catch {
     /* quota — ignore */
   }

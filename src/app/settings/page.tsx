@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { FredNotice } from "@/components/FredKey";
+import { fredFetch } from "@/lib/fredClient";
 import { store } from "@/lib/store";
 import { DEFAULT_MODEL } from "@/lib/ai";
 import { useFreeModels } from "@/lib/useFreeModels";
 import { downloadBackup, parseBackup, restoreBackup } from "@/lib/backup";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
 import { notifySettingsChanged } from "@/components/terminal/SettingsDesk";
+import ProfilesPanel from "@/components/ProfilesPanel";
+import { PrivacyControls } from "@/components/SiteSignals";
 import { EXPERIENCES, THEME_OPTIONS, useExperience } from "../experiences/ExperienceProvider";
 
 export default function SettingsPage() {
@@ -48,8 +52,15 @@ export default function SettingsPage() {
   const { models: free, live, loading: modelsLoading } = useFreeModels();
   const [fkey, setFkey] = useState("");
   const [fsaved, setFsaved] = useState("");
-  const [fserver, setFserver] = useState<{ hasServerKey: boolean } | null>(null);
-  const [explainerModel, setExplainerModel] = useState("nvidia/nemotron-3-super-120b-a12b:free");
+  async function saveFred() {
+    const k = fkey.trim();
+    store.setFredKey(k);
+    if (!k) { setFsaved("KEY REMOVED"); return; }
+    setFsaved("SAVED. ASKING FRED…");
+    try { await fredFetch("/api/macro/key"); setFsaved("SAVED ✓ FRED ACCEPTS THIS KEY"); }
+    catch (e) { setFsaved(`SAVED, BUT ${e instanceof Error ? e.message : "FRED DID NOT ANSWER"}`); }
+  }
+  const [explainerModel, setExplainerModel] = useState(DEFAULT_MODEL);
   const [esaved, setEsaved] = useState("");
   const [withKeys, setWithKeys] = useState(true);
   const [bmsg, setBmsg] = useState("");
@@ -83,7 +94,6 @@ export default function SettingsPage() {
       }
     })();
     setFkey(store.getFredKey());
-    fetch("/api/macro/key").then((r) => r.json()).then(setFserver).catch(() => {});
     setExplainerModel(store.getExplainerModel());
     setExplTrigger(store.getExplainTrigger());
     setExplAI(store.getExplainAI());
@@ -98,8 +108,12 @@ export default function SettingsPage() {
         <div className="panel">
           <div className="toolbar">
             <a href="/terminal" className="ghost" style={{ padding: "9px 16px", textDecoration: "none" }}>TERMINAL ▦</a>
-            <span className="muted" style={{ fontSize: 12 }}>SETTINGS STAYS A FULL PAGE — KEY NEVER LEAVES THIS BROWSER</span>
+            <span className="muted" style={{ fontSize: 12 }}>YOUR KEYS ARE SAVED ONLY IN THIS BROWSER, AND SENT ONLY WITH THE REQUESTS THAT USE THEM</span>
           </div>
+        </div>
+        <div className="panel" id="profiles">
+          <p className="p-head">Profiles — separate people on this device</p>
+          <ProfilesPanel />
         </div>
         <div className="panel">
           <p className="p-head">Experience — how Bullion Board looks and behaves</p>
@@ -230,7 +244,7 @@ export default function SettingsPage() {
               </label>
             )}
             <div className="faint" style={{ fontSize: 10.5 }}>
-              {free.length} FREE MODELS AVAILABLE · {live ? "LIVE FROM OPENROUTER, REFRESHED DAILY" : modelsLoading ? "LOADING CATALOGUE…" : "OFFLINE SNAPSHOT"}
+              {free.length} FREE MODELS AVAILABLE · {live ? "LIVE FROM OPENROUTER, REFRESHED EVERY 6 HOURS" : modelsLoading ? "LOADING CATALOGUE…" : "OFFLINE SNAPSHOT"}
             </div>
             <div className="toolbar">
               <button className="btn" onClick={() => { store.setORKey(key); store.setORModel(model); setSaved("SAVED ✓"); }}>SAVE OVERRIDE</button>
@@ -240,41 +254,22 @@ export default function SettingsPage() {
           </div>
         </div>
         <div className="panel">
-          <p className="p-head">FRED key — macro data upgrade</p>
-          <div className="cells" style={{ marginBottom: 12 }}>
-            <div className="cell">
-              <div className="lbl">Server default key</div>
-              <div className={`val ${fserver?.hasServerKey ? "pos" : "neg"}`} style={{ fontSize: 16 }}>
-                {fserver ? (fserver.hasServerKey ? "● ACTIVE" : "○ ABSENT") : "…"}
-              </div>
-              <div className="sub">FRED_API_KEY env</div>
-            </div>
-            <div className="cell">
-              <div className="lbl">Your override</div>
-              <div className={`val ${fkey ? "pos" : ""}`} style={{ fontSize: 16 }}>{fkey ? "● SET" : "○ SERVER DEFAULT"}</div>
-              <div className="sub">this browser wins</div>
-            </div>
-            <div className="cell">
-              <div className="lbl">Unlocks</div>
-              <div className="val" style={{ fontSize: 13 }}>SEARCH + META</div>
-              <div className="sub">series finder, titles</div>
-            </div>
-          </div>
+          <p className="p-head">FRED key — macro data</p>
           <p className="muted" style={{ fontSize: 12.5 }}>
-            FREE KEY, NO CARD: FRED.STLOUISFED.ORG → MY ACCOUNT → API KEYS.
-            VALUES ALREADY FLOW KEYLESS — THE KEY ADDS SERIES SEARCH (E.G. FIND ISM PMI)
-            AND OFFICIAL TITLES/UNITS ON THE MACRO DESK.
+            THE MACRO DESK, THE US RELEASE CALENDAR AND SOME FIXED INCOME RATES COME FROM FRED WITH YOUR OWN KEY.
+            IT IS FREE AND NEEDS NO CARD. <a href="https://fred.stlouisfed.org/docs/api/api_key.html" target="_blank" rel="noreferrer" style={{ textDecoration: "underline" }}>GET A KEY ↗</a>
           </p>
           <div className="grid" style={{ marginTop: 10 }}>
-            <label style={{ display: "grid", gap: 6, fontSize: 12, color: "var(--sub)" }}>YOUR FRED KEY (OPTIONAL OVERRIDE)
-              <input className="box" value={fkey} onChange={(e) => setFkey(e.target.value)} placeholder="32-char key (BLANK = USE SERVER DEFAULT)" type="password" />
+            <label style={{ display: "grid", gap: 6, fontSize: 12, color: "var(--sub)" }}>YOUR FRED KEY
+              <input className="box" value={fkey} onChange={(e) => { setFkey(e.target.value); setFsaved(""); }} placeholder="32-character key" type="password" autoComplete="off" />
             </label>
             <div className="toolbar">
-              <button className="btn" onClick={() => { store.setFredKey(fkey); setFsaved("SAVED ✓"); }}>SAVE OVERRIDE</button>
-              <button className="ghost" onClick={() => { store.setFredKey(""); setFkey(""); setFsaved("CLEARED — SERVER DEFAULT ACTIVE"); }}>USE SERVER DEFAULT</button>
-              <span className="pos">{fsaved}</span>
+              <button className="btn" onClick={saveFred}>SAVE AND TEST</button>
+              <button className="ghost" onClick={() => { store.setFredKey(""); setFkey(""); setFsaved("KEY REMOVED"); }}>REMOVE KEY</button>
+              <span className="muted" role="status">{fsaved}</span>
             </div>
           </div>
+          <FredNotice />
         </div>
         <div className="panel">
           <p className="p-head">EXPLAIN MODE — UNDERSTAND ANY LABEL</p>
@@ -322,7 +317,7 @@ export default function SettingsPage() {
                 setEsaved("SAVED ✓");
               }}>SAVE</button>
               <button className="ghost" onClick={() => {
-                const d = "nvidia/nemotron-3-super-120b-a12b:free";
+                const d = DEFAULT_MODEL;
                 store.setExplainerModel(d);
                 store.setExplainTrigger("click");
                 store.setExplainAI(true);
@@ -357,10 +352,11 @@ export default function SettingsPage() {
             <button className="btn" onClick={() => { store.setTradePlanEnabled(tradePlan); notifySettingsChanged(); setSaved("SAVED ✓"); }}>SAVE</button>
           </div>
         </div>
+        <PrivacyControls />
         <div className="panel">
           <p className="p-head">Backup & restore — move devices</p>
           <p className="muted" style={{ fontSize: 12.5 }}>
-            NO ACCOUNTS HERE — WATCHLISTS, WORKSPACES, PORTFOLIO, ALERTS, NOTES,
+            THIS COVERS THE OPEN PROFILE ONLY. WATCHLISTS, WORKSPACES, PORTFOLIO, ALERTS, NOTES,
             CHAT SESSIONS AND KEYS LIVE IN THIS BROWSER ONLY. EXPORT A BACKUP FILE
             AND IMPORT IT ON YOUR OTHER DEVICE TO CARRY EVERYTHING OVER.
           </p>
@@ -382,7 +378,7 @@ export default function SettingsPage() {
                 const f = e.target.files?.[0];
                 e.target.value = "";
                 if (!f) return;
-                if (!confirm("REPLACE THIS BROWSER'S STATE WITH THE BACKUP FILE?")) return;
+                if (!confirm("REPLACE THE OPEN PROFILE'S DATA WITH THE BACKUP FILE?")) return;
                 f.text().then((t) => {
                   try {
                     const n = restoreBackup(parseBackup(t));

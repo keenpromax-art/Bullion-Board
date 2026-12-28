@@ -21,7 +21,16 @@ import AlertSheet from "../ui/AlertSheet";
 import AIChatPanel from "../ui/AIChatPanel";
 import ExplainChip from "../ui/ExplainChip";
 import { QUICK_ACTIONS, type QuickAction } from "../lib/categories";
-import { FundamentalsSection, NewsSection, OptionsSection, TechSection, ValuationSection } from "./securitySections";
+import { lazyDesk } from "@/components/lazyDesk";
+import { whenIdle } from "@/lib/idle";
+
+// Seven of the eight tabs are out of sight at first, so they arrive after the overview.
+const sections = () => import("./securitySections");
+const FundamentalsSection = lazyDesk(() => sections().then((m) => m.FundamentalsSection));
+const NewsSection = lazyDesk(() => sections().then((m) => m.NewsSection));
+const OptionsSection = lazyDesk(() => sections().then((m) => m.OptionsSection));
+const TechSection = lazyDesk(() => sections().then((m) => m.TechSection));
+const ValuationSection = lazyDesk(() => sections().then((m) => m.ValuationSection));
 
 const TABS: TabDef[] = [
   { id: "overview", label: "OVERVIEW" },
@@ -65,6 +74,8 @@ export default function Security({ symbol, initialTab }: { symbol: string; initi
   const q = qt.data?.[symbol] ?? company.data?.quote ?? null;
   const profile = company.data?.profile ?? null;
   const d = company.data?.derived;
+
+  useEffect(() => whenIdle(() => void sections().catch(() => undefined)), []);
 
   const [star, setStar] = useState(false);
   useEffect(() => setStar(droidStore.inAnyList(symbol)), [symbol]);

@@ -627,7 +627,7 @@ export function Explainable({
 }: {
   term: string;
   ctx?: ExplainContext;
-  as?: keyof JSX.IntrinsicElements;
+  as?: keyof React.JSX.IntrinsicElements;
   children?: React.ReactNode;
   dot?: boolean;
 }) {

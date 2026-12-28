@@ -107,7 +107,13 @@ export function mergeEvents(list: CalEvent[]): CalEvent[] {
     // Two sources often report one results date or ex-date for a company.
     const k = e.symbol ? `${e.symbol}|${e.date}|${e.kind}` : `${e.title.toUpperCase()}|${e.date}`;
     const cur = seen.get(k);
-    if (!cur || (cur.estimated && !e.estimated)) seen.set(k, e);
+    if (!cur || (cur.estimated && !e.estimated)) { seen.set(k, e); continue; }
+    if (e.estimated && !cur.estimated) continue;
+    if (!cur.detail && e.detail) seen.set(k, e);
+    // A bonus and a split, or two dividends, can share one ex-date.
+    else if ((e.kind === "SPLIT" || e.kind === "EXDIV") && e.source === cur.source && e.detail && !cur.detail.includes(e.detail)) {
+      seen.set(k, { ...cur, detail: `${cur.detail} + ${e.detail}` });
+    }
   }
   return [...seen.values()].sort((a, b) => a.date.localeCompare(b.date) || EVENT_KINDS.indexOf(a.kind) - EVENT_KINDS.indexOf(b.kind) || a.title.localeCompare(b.title));
 }

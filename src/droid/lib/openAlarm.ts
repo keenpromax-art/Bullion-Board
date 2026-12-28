@@ -5,6 +5,8 @@
 //    so a phone sitting at the morning desk still catches 9am).
 // Serverless = no push worker, so the copy in Notifications says so plainly.
 
+import { userStorage } from "@/lib/profiles";
+
 const K = "bb.droid.openping.v1";
 
 interface OpenPing {
@@ -15,7 +17,7 @@ interface OpenPing {
 function read(): OpenPing {
   if (typeof window === "undefined") return { enabled: false, lastShown: "" };
   try {
-    const raw = localStorage.getItem(K);
+    const raw = userStorage.getItem(K);
     if (!raw) return { enabled: false, lastShown: "" };
     const p = JSON.parse(raw) as OpenPing;
     return { enabled: !!p.enabled, lastShown: typeof p.lastShown === "string" ? p.lastShown : "" };
@@ -26,7 +28,7 @@ function read(): OpenPing {
 
 function write(p: OpenPing) {
   if (typeof window === "undefined") return;
-  try { localStorage.setItem(K, JSON.stringify(p)); } catch { /* quota */ }
+  try { userStorage.setItem(K, JSON.stringify(p)); } catch { /* quota */ }
 }
 
 export function getOpenPing(): OpenPing {

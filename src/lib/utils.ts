@@ -1,7 +1,6 @@
 // Small utilities — ports of safe_div, formatters, seeded RNG from special.py
-import { WATCHLIST } from "./watchlist";
-
-const WATCHLIST_SET: Set<string> = new Set(WATCHLIST);
+// Lives apart because it needs the 2,000-name list, which number formats do not.
+export { normalizeTicker } from "./ticker";
 
 export function safeDiv(a: number, b: number, fallback = 0): number {
   if (!isFinite(a) || !isFinite(b) || b === 0) return fallback;
@@ -30,22 +29,6 @@ export function fmtCr(v: number | null | undefined): string {
   if (abs >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
   if (abs >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
   return fmtINR(v);
-}
-
-export function normalizeTicker(raw: string, fallback = "RELIANCE.NS"): string {
-  // Global-aware port of normalize_cli_ticker().
-  // Bare Indian names resolve to .NS via the 2,260-symbol watchlist
-  // (RELIANCE -> RELIANCE.NS); anything else passes through untouched so
-  // US/EU/JP tickers (AAPL, MSFT, SONY.T, VOW.DE, RELIANCE.NS, ^NSEI,
-  // GC=F, USDINR=X, BTC-USD) keep working.
-  let t = (raw || fallback || "RELIANCE.NS").trim().toUpperCase();
-  if (!t) return "RELIANCE.NS";
-  if (t.startsWith("^") || t.includes(".") || t.includes("=")) return t;
-  // Yahoo crypto pairs (BTC-USD) pass through; hyphenated NSE names
-  // (BAJAJ-AUTO) still get .NS — hence the anchored $-USD test.
-  if (/-USD$/.test(t)) return t;
-  if (WATCHLIST_SET.has(`${t}.NS`)) return `${t}.NS`;
-  return t;
 }
 
 // ---- Global market helpers (currency / locale / formatting) ----

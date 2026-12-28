@@ -2,13 +2,15 @@ import DeskBridge from "@/droid/screens/DeskBridge";
 
 export const metadata = { title: "Desk — Bullion Droid" };
 
-export default function Page({
+export default async function Page({
   params,
   searchParams,
 }: {
-  params: { funcId: string };
-  searchParams: { symbol?: string };
+  params: Promise<{ funcId: string }>;
+  searchParams: Promise<{ symbol?: string }>;
 }) {
-  const symbol = searchParams.symbol ? decodeURIComponent(searchParams.symbol) : undefined;
-  return <DeskBridge funcId={decodeURIComponent(params.funcId)} initialSymbol={symbol} />;
+  const { funcId } = await params;
+  const sp = await searchParams;
+  const symbol = sp.symbol ? decodeURIComponent(sp.symbol) : undefined;
+  return <DeskBridge funcId={decodeURIComponent(funcId)} initialSymbol={symbol} />;
 }

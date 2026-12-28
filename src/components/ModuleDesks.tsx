@@ -3,7 +3,7 @@
 import { ReadNoteGate } from "@/components/DeskPlanGate";
 import DeskPlanGate from "@/components/DeskPlanGate";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { chatComplete, aiSystem } from "@/lib/ai";
+import { chatComplete, aiSystem, untrusted } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { Donut, HBars, AreaChart, Histogram } from "./charts";
 import { ExportButton } from "./ExportKit";
@@ -13,6 +13,7 @@ import { deskLink } from "@/lib/functionMenus";
 import { MODULE_MAP } from "@/lib/modules";
 import { mySymbols } from "@/lib/useCalendar";
 import { BOOK_EVENT } from "@/lib/portfolio";
+import { userStorage } from "@/lib/profiles";
 
 /* ---------------- shared ---------------- */
 
@@ -129,7 +130,7 @@ function ReaderPane({ item, art, loading, err, onClose, onRetry }: {
     try {
       const txt = await chatComplete([
         { role: "system", content: aiSystem.articleSummary() },
-        { role: "user", content: `TITLE: ${art.title}\n\n${art.paragraphs.join("\n").slice(0, 6000)}` },
+        { role: "user", content: untrusted("ARTICLE", `${art.title}\n\n${art.paragraphs.join("\n")}`) },
       ], { apiKey: store.getORKey(), model: store.getORModel() });
       setPts(txt);
     } catch (e: any) {
@@ -207,7 +208,7 @@ export function NewsDesk({ symbol, feed, title, initialQ, onOpen }: { symbol: st
   const [artErr, setArtErr] = useState("");
 
   useEffect(() => {
-    try { setRead(JSON.parse(window.localStorage.getItem("iss.readNews") ?? "[]")); } catch { /* empty */ }
+    try { setRead(JSON.parse(userStorage.getItem("iss.readNews") ?? "[]")); } catch { /* empty */ }
   }, []);
   useEffect(() => {
     setTab(feed); setDraft(initialQ ?? ""); setAppliedQ(initialQ ?? ""); setShown(15); setNarrow(""); setSent("ALL");
@@ -267,7 +268,7 @@ export function NewsDesk({ symbol, feed, title, initialQ, onOpen }: { symbol: st
     setRead((prev) => {
       if (prev.includes(id)) return prev;
       const next = [id, ...prev].slice(0, 300);
-      try { window.localStorage.setItem("iss.readNews", JSON.stringify(next)); } catch { /* quota */ }
+      try { userStorage.setItem("iss.readNews", JSON.stringify(next)); } catch { /* quota */ }
       return next;
     });
   }
@@ -716,13 +717,13 @@ export function MarketDesk() {
               padding: "8px 10px", borderRadius: 3, cursor: "pointer",
               border: sel === r.sym ? "1px solid var(--amber)" : "1px solid var(--grid)",
               boxShadow: sel === r.sym ? "0 0 12px color-mix(in srgb, var(--amber) 25%, transparent)" : "none",
-              background: r.chgPct >= 0 ? `color-mix(in srgb, var(--green) ${Math.min(35, (0.06 + Math.abs(r.chgPct) / 12) * 100)}%, transparent)` : `color-mix(in srgb, var(--red) ${Math.min(35, (0.06 + Math.abs(r.chgPct) / 12) * 100)}%, transparent)`,
+              background: r.chgPct >= 0 ? `color-mix(in srgb, var(--green) ${Math.min(14, (0.06 + Math.abs(r.chgPct) / 12) * 100)}%, transparent)` : `color-mix(in srgb, var(--red) ${Math.min(14, (0.06 + Math.abs(r.chgPct) / 12) * 100)}%, transparent)`,
             }}>
               <div style={{ fontSize: 12, fontWeight: 700 }}>{sel === r.sym ? "◆ " : ""}{r.label}</div>
               <div style={{ fontSize: 14, fontWeight: 700 }} className={r.chgPct >= 0 ? "pos" : "neg"}>
                 {r.chgPct >= 0 ? "+" : ""}{r.chgPct.toFixed(2)}%
               </div>
-              <div className="faint" style={{ fontSize: 10.5 }}>{r.price.toLocaleString("en-IN", { maximumFractionDigits: r.price < 100 ? 2 : 0 })}</div>
+              <div className="muted" style={{ fontSize: 10.5 }}>{r.price.toLocaleString("en-IN", { maximumFractionDigits: r.price < 100 ? 2 : 0 })}</div>
               <div style={{ fontSize: 10.5, marginTop: 3 }}>
                 <span className={m1 >= 0 ? "pos" : "neg"}>1MO {m1 >= 0 ? "+" : ""}{m1.toFixed(1)}%</span>
                 {" · "}<span className={above ? "pos" : "neg"} title="VS 20D AVG">{above ? "▲" : "▼"}20D</span>

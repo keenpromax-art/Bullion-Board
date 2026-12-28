@@ -7,12 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { MODULE_MAP } from "@/lib/modules";
+import { MODULE_MAP, SYMBOL_LESS } from "@/lib/modules";
 import { funcCode } from "@/lib/terminal";
-// Single source of truth for "this desk has no ticker" — same set the terminal
-// panel header uses (Panel.tsx). Imported for its value only; the renderer
-// below still loads dynamically so the host paints a skeleton first.
-import { SYMBOL_LESS } from "@/components/terminal/DeskRenderer";
 import { store } from "@/lib/store";
 import { droidStore } from "../lib/droidStore";
 import { useApi, useMounted } from "../lib/quotes";

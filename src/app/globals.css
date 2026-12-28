@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap");
 
 /* Terminal skin â€” tokens from DESIGN.md */
 :root {
@@ -53,7 +52,7 @@
   /* Unread-story dot. #4da3ff is 1.9:1 on a light panel, so it darkens. */
   --unread: #4da3ff;
   --unread-glow: rgba(77, 163, 255, 0.8);
-  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  --mono: var(--font-plex), "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
   /* ---------------------------------------------------------------------
      SECONDARY SURFACE LADDER.
 
@@ -412,17 +411,21 @@ a:hover { text-decoration: underline; }
 
 /* ---------- layout ---------- */
 .container { max-width: 1400px; margin: 0 auto; padding: 12px; }
+/* A full-HD or larger monitor: use the room, but stop before lines get too long to read. */
+@media (min-width: 1800px) { .container { max-width: min(92vw, 1880px); } }
 .panel { background: var(--panel); border: 1px solid var(--grid); border-radius: 3px; padding: 14px; box-shadow: var(--panel-lift); }
 .panel-glow { box-shadow: 0 0 24px color-mix(in srgb, var(--amber) 12%, transparent); border-color: var(--amber-line-hard); }
 .p-head { display: flex; align-items: center; gap: 8px; margin: 0 0 10px 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--amber); }
-.grid { display: grid; gap: 10px; }
+/* A column may never grow past the screen because of one wide row or long option. */
+.grid { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+label { grid-template-columns: minmax(0, 1fr); }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 900px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 640px) { .grid-2, .grid-3, .grid-4, .grid-6 { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .grid-2, .grid-3, .grid-4, .grid-6 { grid-template-columns: minmax(0, 1fr); } }
 
 .sec { color: var(--sec); font-weight: 700; }
 .muted { color: var(--sub); }
@@ -636,7 +639,7 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 13px; }
    rail took half the width and squeezed the headline to 77px; capping it at a
    third means it always yields to the headlines, which carry the story. */
 .top-cols { display: grid; grid-template-columns: minmax(0, 1fr) clamp(168px, 33%, 300px); flex: 1; min-height: 0; }
-@media (max-width: 900px) { .top-cols { grid-template-columns: 1fr; } .top-rail { border-left: none !important; border-top: 1px solid var(--grid); } }
+@media (max-width: 900px) { .top-cols { grid-template-columns: minmax(0, 1fr); } .top-rail { border-left: none !important; border-top: 1px solid var(--grid); } }
 /* The source column is the first thing to go. A headline with no source beats a
    source with no headline, and the source stays in the article itself. The
    breakpoint is on the PANEL axis: this desk also runs in a narrow workspace
@@ -696,7 +699,7 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 13px; }
   cursor: pointer; border-bottom: 1px dotted var(--grid); font-size: 13px;
 }
 .fnrow:hover { background: color-mix(in srgb, var(--amber) 7%, transparent); }
-.fnrow.dead { cursor: default; opacity: 0.75; }
+.fnrow.dead { cursor: default; }
 .fnrow.dead:hover { background: none; }
 
 /* ---------- interactive chart hover ---------- */
@@ -743,6 +746,7 @@ table.plain { width: 100%; border-collapse: collapse; font-size: 13px; }
 body:has(.term-root) .ai-fab { display: none; }
 /* Reserve room for the top-right AI button so it never covers the clock/feed/fnc-tag */
 .cmdbar, .nav { padding-right: 96px; }
+@media (max-width: 640px) { .cmdbar { padding-right: 68px; gap: 6px; } .cmd-logo { font-size: 0; } .cmd-mark { font-size: 13px; } .cmdbar .cmd-input { min-width: 0; } }
 .ai-dock {
   position: fixed; top: 36px; right: 0; bottom: 28px; width: min(430px, 100vw); z-index: 40;
   background: var(--panel); border-left: 1px solid var(--amber-line);
@@ -800,7 +804,7 @@ button.ghost:hover { border-color: var(--amber); color: var(--amber); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 input.box, select.box, textarea.box {
   background: var(--track); color: var(--text); border: 1px solid var(--grid); border-radius: 2px;
-  padding: 9px 10px; font-family: var(--mono); font-size: 13px;
+  padding: 9px 10px; font-family: var(--mono); font-size: 13px; max-width: 100%;
 }
 input.box:focus, select.box:focus, textarea.box:focus { outline: none; border-color: var(--amber); box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 30%, transparent); }
 
@@ -1192,10 +1196,10 @@ button.ghost.cmd-export { padding: 4px 8px; font-size: 11px; }
    terminal panels (fixes squeezed 2-col grids like the old DuPont view) */
 .duo { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @container panel (max-width: 720px) {
-  .duo { grid-template-columns: 1fr; }
+  .duo { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
-  .duo { grid-template-columns: 1fr; }
+  .duo { grid-template-columns: minmax(0, 1fr); }
 }
 @container panel (max-width: 720px) {
   .term-panel-body .cells, .desk-fill .cells { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1205,7 +1209,7 @@ button.ghost.cmd-export { padding: 4px 8px; font-size: 11px; }
 @container panel (max-width: 600px) {
   .term-panel-body .grid-2, .desk-fill .grid-2,
   .term-panel-body .grid-3, .desk-fill .grid-3,
-  .term-panel-body .grid-4, .desk-fill .grid-4 { grid-template-columns: 1fr; }
+  .term-panel-body .grid-4, .desk-fill .grid-4 { grid-template-columns: minmax(0, 1fr); }
   .bbmenu { columns: 260px 1; }
   .term-panel-body .sec-name, .desk-fill .sec-name { font-size: 22px; }
 }
@@ -1538,3 +1542,137 @@ button.ghost.cmd-export { padding: 4px 8px; font-size: 11px; }
 /* sortable column heads (SCRN, MON): look like the head, act like a button */
 .th-sort { background: none; border: none; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; box-shadow: none; }
 .th-sort:hover { color: var(--amber); background: none; transform: none; box-shadow: none; }
+/* reading pages: about, privacy, terms, 404, errors */
+.info-page { max-width: 820px; display: grid; gap: 12px; }
+.info-page h1 { font-size: 20px; color: var(--amber); margin: 0 0 12px; }
+.info-page h2 { font-size: 14px; color: var(--amber); margin: 18px 0 6px; }
+.info-page p, .info-page li { font-size: 14px; line-height: 1.6; }
+.info-page .panel a { color: var(--link); text-decoration: underline; }
+/* privacy choice: one strip above whichever bottom bar the surface has */
+.consent {
+  position: fixed; left: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  max-width: min(560px, calc(100vw - 24px)); padding: 8px 12px; background: var(--panel); border: 1px solid var(--amber); border-radius: 3px; font-family: var(--mono); font-size: 12px;
+}
+.consent p { margin: 0; flex: 1 1 240px; }
+.consent a { color: var(--link); text-decoration: underline; }
+.consent button { min-height: 32px; }
+@media (max-width: 1023px) { .consent button { min-height: 44px; } }
+
+/* ---------------------------------------------------------------------------
+   Every width, 320px phone to 2560px monitor
+   --------------------------------------------------------------------------- */
+
+/* PlotSvg: undo the plot's stretch on lettering and dots, keep it on the lines */
+.plot-svg { overflow: visible; }
+.plot-svg text { transform: scale(var(--plot-tx, 1), var(--plot-ty, 1)); transform-box: fill-box; transform-origin: 0 80%; }
+.plot-svg text[text-anchor="middle"] { transform-origin: 50% 80%; }
+.plot-svg text[text-anchor="end"] { transform-origin: 100% 80%; }
+.plot-svg text[transform] { transform: none; }
+.plot-svg circle { transform: scale(var(--plot-tx, 1), var(--plot-ty, 1)); transform-box: fill-box; transform-origin: center; }
+.plot-svg :is(line, polyline, path, circle) { vector-effect: non-scaling-stroke; }
+.plot-auto { min-height: 150px; max-height: 420px; }
+.plot-svg:not(.plot-auto) { max-height: 460px; }
+
+/* Desk pages on tablets and phones: a wide table scrolls in its own box, the
+   page never does. Tables already inside .scrollx keep that wrapper. */
+@media (max-width: 1023px) {
+  .container :not(.scrollx, .scrollx *) > table.plain { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .container .kv { flex-wrap: wrap; gap: 2px 12px; }
+  .container .kv strong { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+  .container .fnrow.dead { flex-wrap: wrap; }
+  .container .fnrow.dead > span:nth-child(2):not(.badge) { flex: 1 1 200px !important; }
+  .container .panel { overflow-wrap: break-word; }
+  .container .p-head { flex-wrap: wrap; }
+  .container .scrollx table.plain { min-width: min(960px, 170vw); }
+  .container .cell .val { overflow-wrap: anywhere; }
+}
+/* Two panels side by side at laptop widths: the wide table scrolls, not the page. */
+@media (min-width: 1024px) {
+  .container .grid-2 > .panel:has(> table.plain), .container .grid-3 > .panel:has(> table.plain) { overflow-x: auto; }
+}
+@media (max-width: 640px) {
+  .container { padding: 8px; }
+  .container .panel { padding: 12px 10px; }
+  .toolbar input { min-width: 140px; }
+  .sec-name { font-size: 25px; }
+  .sec-price { font-size: 22px; }
+
+  /* Command bar: brand and actions on one line, the command field under it with
+     the whole width, instead of a field a few letters wide. */
+  .cmdbar:not(.term-cmdbar) { flex-wrap: wrap; padding: 6px 8px; row-gap: 4px; }
+  .cmdbar:not(.term-cmdbar) .cmd-export { min-height: 32px; }
+  .cmdbar:not(.term-cmdbar) .cmd-logo { font-size: 12px; gap: 4px; }
+  .cmdbar:not(.term-cmdbar) .xprt-anchor { margin-left: auto; margin-right: 58px; }
+  .cmdbar:not(.term-cmdbar) .cmd-prompt { order: 1; }
+  .cmdbar:not(.term-cmdbar) .cmd-input { order: 2; flex: 1 1 calc(100% - 96px); min-height: 36px; }
+  .cmdbar:not(.term-cmdbar) .cmd-go { order: 3; min-height: 36px; }
+}
+/* News header strip: wrap in a narrow panel; the feed count was cut off. */
+@container panel (max-width: 900px) {
+  .top-tabs { flex-wrap: wrap; }
+}
+@media (max-width: 1023px) {
+  .top-tabs { flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  .top-count { margin-left: 0; white-space: normal; }
+  .top-head { white-space: normal; }
+}
+
+/* Desk page status line: scrolls sideways rather than widening the page, and
+   clears the gesture bar. */
+.statusbar:not(.term-status) { white-space: nowrap; overflow-x: auto; scrollbar-width: none; height: calc(28px + env(safe-area-inset-bottom, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.statusbar:not(.term-status)::-webkit-scrollbar { display: none; }
+.statusbar:not(.term-status) > * { flex: 0 0 auto; }
+.statusbar .feed-dot { margin-right: 6px; }
+
+/* Terminal status line. `relative` keeps its hidden labels inside the scroller:
+   without it they widened the whole page by up to 450px. */
+.term-status { position: relative; }
+@media (max-width: 1399px) {
+  .term-status { overflow-x: auto; overflow-y: hidden; }
+  .term-status > * { flex: 0 0 auto; }
+  .term-status .term-status-spacer { flex: 1 1 0; }
+  .term-status .hide-md { display: none; }
+  /* a scrolling bar clips its own pop-ups, so they anchor to the screen */
+  .term-status .set-drop, .term-status .ws-drop {
+    position: fixed; top: auto; left: auto; right: 8px; bottom: calc(var(--term-status-h) + env(safe-area-inset-bottom, 0px) + 8px);
+    max-width: calc(100vw - 16px); max-height: 70dvh; z-index: 80;
+  }
+}
+
+/* Stacked workspace: every tile gets a readable height and the stack scrolls.
+   The tiles used to share one screen, which left some of them 70px tall. */
+@media (max-width: 1023px) {
+  .term-flex { gap: 6px; }
+  .term-flex .term-col { flex: 0 0 auto !important; gap: 6px; }
+  .term-flex .term-cell { flex: 0 0 auto !important; height: clamp(280px, 72dvh, 640px); min-height: 0 !important; }
+  .term-flex .term-cell.empty { display: none; }
+  .term-flex .term-flex-v, .term-flex .term-flex-h { display: none; }
+  .term-grid:not([data-layout="1-up"], [data-layout="max"]) { grid-auto-rows: clamp(280px, 72dvh, 640px); }
+}
+
+/* Fingers: 36px is the smallest control on any touch screen. */
+@media (pointer: coarse) {
+  :is(.container, .term-panel-body, .set-drop, .ws-drop) :is(button, select, input:not([type="checkbox"], [type="radio"], [type="range"])):not(.th-sort, .fil-link) { min-height: 36px; }
+  .fav-star { min-width: 36px; }
+  .cmdbar .cmd-input { min-height: 36px; }
+  .cmd-logo { min-height: 36px; }
+  .ai-fab { min-height: 34px; min-width: 44px; }
+  .term-cmdbar .ai-inline, .term-cmdbar .cfa-inline { min-height: 36px; }
+  .term-status .add-btn, .term-status .ws-btn, .term-status .lay-sel, .term-status .desk-chip { min-height: 32px; min-width: 32px; }
+  .container .toolbar > a, .container p > a:only-child, .term-panel-body div > a:only-child { display: inline-flex; align-items: center; min-height: 36px; }
+}
+/* A plot stretched to its panel must not stretch its line weights with it. */
+svg[preserveAspectRatio="none"] :is(line, polyline, path) { vector-effect: non-scaling-stroke; }
+@media (max-width: 1399px) { .set-drop .cell .sub { white-space: normal; overflow-wrap: anywhere; } }
+@media (max-width: 767px) {
+  .term-panel-head { gap: 2px; }
+  .term-icon { flex: 0 0 auto; }
+}
+@media (pointer: coarse) {
+  :root { --term-tape-h: 34px; }
+  .cmd-go { min-height: 36px; }
+  .term-panel-body .term-panel-sym.as-btn, .dx-bridge-body .term-panel-sym.as-btn { min-width: 36px; text-align: left; }
+  .term-panel-body .toolbar > a, .term-panel-body .grid > div > a { display: inline-flex; align-items: center; min-height: 36px; }
+}

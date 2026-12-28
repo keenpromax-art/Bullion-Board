@@ -386,7 +386,7 @@ export function HBars({ rows, height = 18 }: {  rows: Array<{ label: string; val
   return (
     <div style={{ display: "grid", gap: 5 }}>
       {rows.map((r) => (
-        <div key={r.label} style={{ display: "grid", gridTemplateColumns: "150px 1fr 90px", gap: 8, alignItems: "center", fontSize: 12 }}>
+        <div key={r.label} style={{ display: "grid", gridTemplateColumns: "min(150px, 36%) minmax(0, 1fr) minmax(56px, auto)", gap: 8, alignItems: "center", fontSize: 12 }}>
           <span className="muted" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
           <div style={{ height, background: "var(--track)", borderRadius: 2 }}>
             <div style={{ width: `${(Math.abs(r.value) / mx) * 100}%`, height: "100%", background: r.color ?? (r.value >= 0 ? "var(--green)" : "var(--red)"), borderRadius: 2 }} />
@@ -478,7 +478,7 @@ export function Donut({ slices, size = 130, thickness = 24, unit = "%" }: {
         {slices.map((s, i) => {
           const zero = !(s.value > 0);
           return (
-            <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", opacity: zero ? 0.45 : 1 }} title={`${s.label}: ${typeof s.value === "number" ? s.value.toFixed(1) : s.value}${unit}`}>
+            <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }} title={`${s.label}: ${typeof s.value === "number" ? s.value.toFixed(1) : s.value}${unit}`}>
               <span style={{ width: 10, height: 10, background: zero ? "var(--faint)" : s.color, borderRadius: 2 }} />
               <span className="muted">{s.label}</span>
               <strong>{typeof s.value === "number" ? s.value.toFixed(1) : s.value}{unit}</strong>

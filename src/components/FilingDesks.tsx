@@ -21,7 +21,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AsFiledTable, FilingRecord, StatementSet, XbrlCoverage } from "@/lib/types";
 import { funcCode } from "@/lib/terminal";
 import { store } from "@/lib/store";
-import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
+import { chatComplete, aiSystem, NO_INVENT, untrusted } from "@/lib/ai";
 import { HBars, LineChart } from "@/components/charts";
 import { ExportButton } from "@/components/ExportKit";
 
@@ -343,7 +343,7 @@ function AiBlock({ label, context, prompt }: { label: string; context: string; p
       const txt = await chatComplete(
         [
           { role: "system", content: prompt },
-          { role: "user", content: `${context} ${NO_INVENT}` },
+          { role: "user", content: `${untrusted("FILING", context, 60_000)} ${NO_INVENT}` },
         ],
         { apiKey: store.getORKey(), model: store.getORModel() }
       );

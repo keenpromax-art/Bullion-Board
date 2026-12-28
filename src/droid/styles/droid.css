@@ -34,7 +34,7 @@
      is meant to be sitting on. */
   --dx-track: #000000;
   --dx-scrim: rgba(0, 0, 0, 0.62);
-  --dx-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --dx-mono: var(--font-plex), "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 
   --dx-top: 52px;
   --dx-nav: 60px;
@@ -580,12 +580,27 @@ a.dx-pill { min-height: 40px; }
    pinned, and text that wraps instead of running off the right edge. */
 .dx-bridge-body { overflow-x: hidden; }
 .dx-bridge-body * { min-width: 0; }
-.dx-bridge-body .grid,
-.dx-bridge-body .grid-2,
-.dx-bridge-body .grid-3,
-.dx-bridge-body .grid-4,
-.dx-bridge-body .grid-6 { grid-template-columns: minmax(0, 1fr) !important; }
-.dx-bridge-body .cells { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.dx-bridge-body .cells { grid-template-columns: repeat(auto-fit, minmax(min(150px, 46%), 1fr)) !important; }
+@media (max-width: 767px) {
+  .dx-bridge-body .grid,
+  .dx-bridge-body .grid-2,
+  .dx-bridge-body .grid-3,
+  .dx-bridge-body .grid-4,
+  .dx-bridge-body .grid-6 { grid-template-columns: minmax(0, 1fr) !important; }
+}
+/* a tablet or a monitor has room for the desk's own side-by-side panels */
+@media (min-width: 768px) {
+  .dx-bridge-body .grid-2, .dx-bridge-body .grid-3, .dx-bridge-body .grid-4, .dx-bridge-body .grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dx-bridge-body > * { max-width: 1880px; margin-inline: auto; }
+}
+@media (min-width: 1280px) {
+  .dx-bridge-body .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dx-bridge-body .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dx-bridge-body .grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+/* separate boxes, so a short last row shows no grey filler */
+.dx-bridge-body .cells { gap: 6px; background: none; border: none; overflow: visible; }
+.dx-bridge-body .cell { border: 1px solid var(--grid); border-radius: 3px; }
 .dx-bridge-body .cell .val { overflow-wrap: anywhere; }
 .dx-bridge-body .panel { padding: 12px; overflow-wrap: break-word; }
 .dx-bridge-body .kv { flex-wrap: wrap; gap: 4px 10px; }
@@ -654,3 +669,27 @@ a.dx-pill { min-height: 40px; }
 .dx-lad-v i[data-neg] { background: color-mix(in srgb, var(--dx-faint) 30%, transparent); }
 .dx-lad-row.dx-atm { background: color-mix(in srgb, var(--dx-amber) 12%, transparent); }
 .dx-lad-row.dx-atm strong { background: var(--dx-amber-hi); color: var(--dx-on-fill); }
+
+/* ---------------- small phones, big fingers ---------------- */
+.dx-h a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 6px; margin: -8px -6px; }
+.dx-searchbar input, .dx-searchbar select { min-height: 44px; }
+.dx .dx-h .dx-btn { min-width: 40px; }
+.dx-row a:not(.dx-btn) { display: inline-flex; align-items: center; min-height: 36px; }
+.dx-tile { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  .dx-tile { font-size: clamp(9px, 2.9vw, 11px); letter-spacing: 0; padding: 8px 2px; }
+  .dx-signal { gap: 6px; }
+  .dx-signal .dx-sl { width: 62px; }
+  .dx-sec-px { font-size: 26px; }
+}
+/* a closing note column wraps; the figures beside it stay on one line */
+.dx-bridge-body table.plain td.faint:last-child:not(:first-child) { white-space: normal !important; min-width: 130px; }
+@media (min-width: 1280px) {
+  .dx-bridge-body table.plain { display: table; }
+  .dx-bridge-body :has(> table.plain) { overflow-x: auto; }
+}
+.dx .dx-h .dx-btn { min-height: 40px !important; }
+.dx-row a.dx-sym { min-width: 36px; }
+.dx-bridge-body .toolbar > a, .dx-bridge-body .grid > div > a, .dx-bridge-body .panel > div > a { display: inline-flex; align-items: center; min-height: 36px; }
+.dx-bridge-body .fnrow.dead { flex-wrap: wrap; }
+.dx-bridge-body .fnrow.dead > span:nth-child(2):not(.badge) { flex: 1 1 200px !important; }

@@ -9,8 +9,6 @@ out/
 tsconfig.tsbuildinfo
 
 # env
-.env
-.env*.local
 
 # world-universe snapshot (rebuild via POST /api/universe/refresh)
 data/
@@ -27,3 +25,9 @@ my_*.json
 # curl cookie jars - live session cookies, never commit
 cookies.txt
 *.cookies
+
+# test output
+test-results/
+playwright-report/
+.env*
+!.env.example

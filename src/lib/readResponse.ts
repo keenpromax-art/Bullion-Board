@@ -55,3 +55,13 @@ export async function readBody(res: Response): Promise<BodyRead> {
     };
   }
 }
+
+/**
+ * Why an answer must not be shown as data, or null when it is good. A route says
+ * it failed through the status, `ok: false`, or both; either one is enough.
+ */
+export function failReason(body: BodyRead, res: Pick<Response, "ok" | "status">): string | null {
+  if (!body.ok) return body.note ?? `HTTP ${res.status}`;
+  if (res.ok && body.json?.ok !== false) return null;
+  return String(body.json?.error || `HTTP ${res.status}`);
+}

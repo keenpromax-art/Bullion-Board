@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ExportButton } from "@/components/ExportKit";
 import { ALERT_KINDS, alertState, fromDraft, KIND_SPEC, ruleText, type Alert, type AlertKind, type AlertLogRow } from "@/lib/alerts";
-import { ALERT_EVENT, clearAlertLog, lastRun, readAlertLog, runAlerts, startAlertRunner, YIELD_IDS } from "@/lib/alertRunner";
+import { ALERT_EVENT, clearAlertLog, lastRun, readAlertLog, runAlerts, YIELD_IDS } from "@/lib/alertRunner";
 import { istToday } from "@/lib/calendar";
 import { store } from "@/lib/store";
 import { normalizeTicker } from "@/lib/utils";
@@ -15,12 +15,6 @@ import { normalizeTicker } from "@/lib/utils";
 const right = { textAlign: "right" } as const;
 const clock = (ts: number) => new Date(ts).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).toUpperCase();
 const name = (a: { symbol: string }) => YIELD_IDS[a.symbol] ?? a.symbol.replace(/\.NS$/, "");
-
-/** Mounted once in the root layout, so alerts run on every screen. */
-export function AlertRunner() {
-  useEffect(() => startAlertRunner(), []);
-  return null;
-}
 
 export default function AlertsDesk({ symbol }: { symbol: string }) {
   const [alerts, setAlerts] = useState<Alert[]>([]);

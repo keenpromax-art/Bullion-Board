@@ -2,13 +2,14 @@
 
 import { Component, useEffect, useRef, useState } from "react";
 import { PSEUDO_DESKS } from "@/lib/terminal/functionKeyMap";
-import { MODULE_MAP } from "@/lib/modules";
+import { MODULE_MAP, SYMBOL_LESS } from "@/lib/modules";
 import { funcCode } from "@/lib/terminal";
 import { store } from "@/lib/store";
+import { appKey } from "@/lib/profiles";
 import { LINK_GROUPS, type LinkGroup, type PanelSpec } from "@/lib/terminal/workspaceStore";
 import { parseTerminalCommand, resolveFuncId, suggestSymbols } from "@/lib/terminal/commandParser";
 import { WATCHLIST } from "@/lib/watchlist";
-import DeskRenderer, { SYMBOL_LESS } from "./DeskRenderer";
+import DeskRenderer from "./DeskRenderer";
 import { ExportMenu } from "@/components/ExportKit";
 
 export function panelTitle(p: PanelSpec): string {
@@ -117,7 +118,7 @@ export default function Panel({
   }, [spec.funcId]);
   useEffect(() => {
     function onStorage(e: StorageEvent) {
-      if (e.key === "iss.favorites") {
+      if (appKey(e.key) === "iss.favorites") {
         try { setIsFav(store.isFavorite(spec.funcId)); } catch { /* ignore */ }
       }
     }
@@ -268,7 +269,7 @@ export default function Panel({
               type="button"
               className="term-panel-sym as-btn"
               title="Change ticker — click to edit symbol"
-              aria-label={`Change ticker (current ${spec.symbol})`}
+              aria-label={`${spec.symbol}, change ticker`}
               onClick={(e) => { e.stopPropagation(); onFocus(); setEditing(true); }}
             >
               {spec.symbol}

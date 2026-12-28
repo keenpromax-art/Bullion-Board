@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MODULES } from "@/lib/modules";
 import { useClock } from "@/components/TerminalChrome";
 import { store } from "@/lib/store";
+import { appKey } from "@/lib/profiles";
+import { switchProfile } from "@/components/ProfileGate";
+import { useProfile } from "@/components/ProfilesPanel";
 import { useExplain } from "@/components/Explain";
 import SettingsDesk, { SETTINGS_CHANGED_EVENT } from "./SettingsDesk";
 import type { TilingPreset } from "@/lib/terminal/workspaceStore";
@@ -61,6 +64,7 @@ export default function StatusBar({
   // one browser store — this drop-up edits the same values everywhere).
   const [setOpen, setSetOpen] = useState(false);
   const { resolved, setTheme } = useExperience();
+  const { me, count } = useProfile();
   const [summary, setSummary] = useState({ model: "", hasKey: false });
   const setWrapRef = useRef<HTMLSpanElement>(null);
 
@@ -73,7 +77,7 @@ export default function StatusBar({
   useEffect(() => {
     refreshSummary();
     function onStorage(e: StorageEvent) {
-      if (e.key === "iss.openrouter.key" || e.key === "iss.openrouter.model") refreshSummary();
+      if (/^iss\.openrouter\.(key|model)$/.test(appKey(e.key) ?? "")) refreshSummary();
     }
     function onCustom() { refreshSummary(); }
     window.addEventListener("storage", onStorage);
@@ -114,12 +118,11 @@ export default function StatusBar({
       {workspaceSlot}
       <span className="dot hide-md">|</span>
       <span className="hl hide-sm">DESKS:</span>
-      <span className="desk-chips" role="tablist" aria-label="Virtual desktops">
+      <span className="desk-chips" role="group" aria-label="Virtual desktops">
         {desks.map((n, i) => (
           <button
             key={i}
-            role="tab"
-            aria-selected={i === deskIdx}
+            aria-pressed={i === deskIdx}
             className={`desk-chip${i === deskIdx ? " active" : ""}`}
             onClick={() => onDeskSwitch(i)}
             onDoubleClick={() => onDeskRename(i)}
@@ -178,18 +181,23 @@ export default function StatusBar({
       >
         {resolved === "dark" ? "☀" : "☾"} <span className="hide-md">{resolved === "dark" ? "LIGHT" : "DARK"}</span>
       </button>
+      {me && (count > 1 || me.pin) && (
+        <button
+          className="add-btn" onClick={switchProfile}
+          title={`${me.name} is open. Click to lock or switch profile`}
+          aria-label={`Profile ${me.name}. Lock or switch`}
+        >◉ {me.name.toUpperCase()}</button>
+      )}
       {onSettings && (
         <button
           className="add-btn" onClick={onSettings}
           title="Open settings desk (SET) — API key · model · FRED"
-          aria-label="Open settings"
-        >⚙ <span className="hide-md">SET</span></button>
+        >⚙ <span className="hide-md">SET</span><span className="sr-only">Open settings</span></button>
       )}
       <span className="set-wrap" ref={setWrapRef}>
         <button
           className="add-btn" onClick={() => setSetOpen((v) => !v)}
           title={`Global settings — ${shortModel} · ${summary.hasKey ? "key stored" : "no key"} (applies to ALL panels)`}
-          aria-label="Global settings"
           aria-expanded={setOpen}
         >⚙ <span className="hide-sm">{shortModel} · {summary.hasKey ? "● KEY" : "○ SRV"}</span><span className="sr-only">Global settings</span></button>
         {setOpen && (

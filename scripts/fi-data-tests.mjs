@@ -61,10 +61,10 @@ await test("FRED percent observations are normalised to decimals with attributio
   const original = globalThis.fetch;
   globalThis.fetch = async () => ({
     ok: true,
-    text: async () => "observation_date,INDIRLTLT01STM\n2026-08-01,\n2026-09-01,7.06\n2026-10-01,7.38\n",
+    json: async () => ({ observations: [{ date: "2026-10-01", value: "7.38" }, { date: "2026-09-01", value: "7.06" }, { date: "2026-08-01", value: "." }] }),
   });
   try {
-    const l = await P.fredObservations("IN_10Y", 5);
+    const l = await P.fredObservations("IN_10Y", "test-key", 5);
     assert.equal(l.ok, true);
     assert.equal(l.observations.length, 2, "a blank holiday is skipped, not read as 0%");
     const o = l.observations[l.observations.length - 1];

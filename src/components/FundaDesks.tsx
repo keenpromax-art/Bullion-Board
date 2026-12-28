@@ -9,6 +9,7 @@ import { calcMonteCarloDCF, calcPiotroski, calcAltmanZ, calcBeneish, calcReverse
 import { LineChart, Donut, HBars, Histogram, GroupedBars, AreaChart, BarChart } from "./charts";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { store } from "@/lib/store";
+import PlotSvg from "@/components/PlotSvg";
 
 /* ---------------- shared ---------------- */
 
@@ -571,7 +572,7 @@ export function FundaTables({ symbol, full }: { symbol: string; full?: boolean }
           const mx = Math.max(...vals.map((v) => v ?? 0), 1);
           if (!s || vals.every((v) => v === null)) return <p className="muted">NO SALES SERIES.</p>;
           return (
-            <svg viewBox="0 0 400 122" style={{ width: "100%", height: 122 }}>
+            <PlotSvg viewBox="0 0 400 122" style={{ width: "100%", height: 122 }}>
               {vals.map((v, i) => {
                 const h = v !== null ? Math.max(3, (v / mx) * 96) : 0;
                 return (
@@ -581,7 +582,7 @@ export function FundaTables({ symbol, full }: { symbol: string; full?: boolean }
                   </g>
                 );
               })}
-            </svg>
+            </PlotSvg>
           );
         })()}
       </div>
@@ -709,7 +710,7 @@ function ComparePanel({ symbol, periods, rev, gp, opI, net, assets, debt, equity
   ];
 
   let lastSec = "";
-  const body: JSX.Element[] = [];
+  const body: React.JSX.Element[] = [];
   rows.forEach((r) => {
     if (r.sec !== lastSec) {
       lastSec = r.sec;
@@ -2989,7 +2990,8 @@ function Waterfall({ steps }: { steps: WFStep[] }) {
   const Y = (v: number) => Y1 - ((v - lo) / (hi - lo || 1)) * (Y1 - Y0);
   const bw = PW / n;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }}>
+    <div className="scrollx">
+    <PlotSvg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 640, display: "block" }}>
       <line x1={X0} x2={W - 8} y1={Y(0)} y2={Y(0)} stroke="var(--grid)" strokeWidth="1" />
       {steps.map((s, i) => {
         const c0 = s.kind === "flow" ? cum[i] : 0, c1 = cum[i + 1];
@@ -3008,7 +3010,8 @@ function Waterfall({ steps }: { steps: WFStep[] }) {
           </g>
         );
       })}
-    </svg>
+    </PlotSvg>
+    </div>
   );
 }
 
@@ -3205,7 +3208,7 @@ export function LinkerDesk({ symbol }: { symbol: string }) {
           {step("PAYOUT (DIV/NPAT)", divP && npat ? `${(Math.abs(divP) / Math.abs(npat) * 100).toFixed(1)}%` : "—")}
           <div style={{ marginTop: 10 }}>
             <div className="faint" style={{ fontSize: 11, marginBottom: 6 }}>5Y OCF vs NPAT vs FCF — ₹ Cr</div>
-            <svg viewBox="0 0 400 120" style={{ width: "100%", display: "block" }}>
+            <PlotSvg viewBox="0 0 400 120" style={{ width: "100%", display: "block" }}>
               {trend.map((t, i) => {
                 const gx = 12 + i * 78;
                 const bars: Array<[number, string]> = [[t.npat, "var(--amber)"], [t.ocf, "var(--green)"], [t.fcf, "var(--cyan)"]];
@@ -3219,7 +3222,7 @@ export function LinkerDesk({ symbol }: { symbol: string }) {
                   </g>
                 );
               })}
-            </svg>
+            </PlotSvg>
             <div className="muted" style={{ fontSize: 11 }}><span style={{ color: "var(--amber)" }}>■ NPAT</span>{"  "}<span style={{ color: "var(--green)" }}>■ OCF</span>{"  "}<span style={{ color: "var(--cyan)" }}>■ FCF</span></div>
           </div>
         </div>

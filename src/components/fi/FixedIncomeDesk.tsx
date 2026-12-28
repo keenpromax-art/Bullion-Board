@@ -7,23 +7,12 @@ import {
   effectiveDuration, expectedCreditLoss, generateCashflows, horizonReturn, impliedDefaultRate, parametricFiVaR,
   spreadTrade, ytm, ytw,
 } from "@/lib/fi/math";
+import { FI_MODULES } from "@/lib/fi/desks";
 import type { Bond } from "@/lib/fi/types";
 import {
   AiBlock, BondHeatmap, bp, CashflowBars, cr, decimalPct, FiCells, FiHead,
   FiSourceChips, FiStates, FiVerdict, maturityText, num, pct, rs, SourcesPanel, useFi, useFiHoldings, weightBy, YieldCurveSvg, yieldText,
 } from "./shared";
-
-export const FI_MODULES: Record<string, { code: string; desk: string }> = {
-  "120": { code: "FI", desk: "overview" }, "121": { code: "YCRV", desk: "curve" },
-  "122": { code: "GSEC", desk: "gsec" }, "123": { code: "CORP", desk: "corp" },
-  "124": { code: "CREDIT", desk: "credit" }, "125": { code: "BVAL", desk: "valuation" },
-  "126": { code: "SWAP", desk: "rates" }, "127": { code: "AUCTION", desk: "auctions" },
-  "128": { code: "MM", desk: "money" }, "129": { code: "FIPORT", desk: "portfolio" },
-  "130": { code: "GFI", desk: "global" }, "131": { code: "FIRESEARCH", desk: "research" },
-  "132": { code: "FIRV", desk: "value" },
-};
-
-export const FI_IDS = new Set(Object.keys(FI_MODULES));
 
 const settlementToday = () => new Date().toISOString().slice(0, 10);
 const ok = (v: unknown): v is number => typeof v === "number" && isFinite(v);

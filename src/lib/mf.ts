@@ -10,8 +10,9 @@ export const isMf = (s: string) => /^MF:\d{5,6}$/.test(s);
 
 const DAY = 86_400_000;
 const back = (date: string, years: number): string => {
-  const d = new Date(`${date}T00:00:00Z`);
+  const d = new Date(`${date}T00:00:00Z`), dom = d.getUTCDate();
   d.setUTCMonth(d.getUTCMonth() - Math.round(years * 12));
+  if (d.getUTCDate() !== dom) d.setUTCDate(0); // 31 March less a month is the end of February
   return d.toISOString().slice(0, 10);
 };
 

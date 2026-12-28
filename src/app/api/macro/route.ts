@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { fredKey, fredMeta } from "@/lib/fred";
+import { NextRequest } from "next/server";
+import { fredMeta, fredObservations } from "@/lib/fred";
+import { orGap, withFred } from "@/lib/fredRoute";
 
-// Macro indicators desk backend — FRED graph CSVs need NO api key.
+// Macro indicators desk backend, read live from FRED with the reader's own key.
 // Each series: latest, prior-period change, ~1Y change, 24-obs spark.
 
 interface SeriesDef {
@@ -63,20 +64,9 @@ const SERIES: SeriesDef[] = [
 
 interface Obs { date: string; v: number }
 
-async function fetchSeries(def: SeriesDef) {
-  const r = await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${def.id}`, {
-    headers: { "User-Agent": "Mozilla/5.0" },
-    next: { revalidate: 43200 },
-  });
-  if (!r.ok) throw new Error(`fred ${def.id} ${r.status}`);
-  const text = await r.text();
-  const obs: Obs[] = [];
-  for (const line of text.split("\n").slice(1)) {
-    const [d, v] = line.trim().split(",");
-    if (!d || v === undefined) continue;
-    const n = Number(v);
-    if (d.length >= 8 && isFinite(n)) obs.push({ date: d.slice(0, 10), v: n });
-  }
+async function fetchSeries(def: SeriesDef, key: string) {
+  // 400 rows reach back a year even for a series printed every calendar day.
+  const obs: Obs[] = (await fredObservations(def.id, key, { limit: 400 })).map((o) => ({ date: o.date, v: o.value })).reverse();
   if (obs.length < 2) throw new Error(`fred ${def.id} empty`);
   const last = obs[obs.length - 1];
   const prev = obs[obs.length - 2];
@@ -108,7 +98,6 @@ async function fetchSeries(def: SeriesDef) {
 }
 
 export async function GET(req: NextRequest) {
-  const key = fredKey(req.nextUrl.searchParams.get("fkey"));
   const extra = (req.nextUrl.searchParams.get("extra") || "")
     .split(",").map((s) => s.trim().toUpperCase()).filter(Boolean).slice(0, 8)
     .filter((id) => !SERIES.some((d) => d.id === id))
@@ -118,29 +107,14 @@ export async function GET(req: NextRequest) {
   const onlyGroups = (req.nextUrl.searchParams.get("groups") || "")
     .split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
   const defs = [...SERIES.filter((d) => !onlyGroups.length || onlyGroups.includes(d.group.toUpperCase())), ...extra];
-  const rows = await Promise.all(
-    defs.map(async (def) => {
-      try {
-        return await fetchSeries(def);
-      } catch {
-        return { id: def.id, label: def.label, group: def.group, unit: def.unit, ok: false as const };
-      }
-    })
-  );
-  let enriched = rows;
-  if (key) {
-    // Official titles/units/frequency on top of keyless values.
-    const metas = await Promise.all(
-      defs.map(async (def) => {
-        try {
-          return await fredMeta(def.id, key);
-        } catch {
-          return null;
-        }
-      })
-    );
-    enriched = rows.map((row, i) => {
-      const meta = metas[i];
+  return withFred(req, defs.length + extra.length, async (key) => {
+    const rows = await Promise.all(defs.map(async (def) => {
+      const gap = { id: def.id, label: def.label, group: def.group, unit: def.unit, ok: false as const };
+      // Only pinned series need FRED's own title and units; the rest are named above.
+      const [row, meta] = await Promise.all([
+        fetchSeries(def, key).catch(orGap(gap)),
+        def.group === "CUSTOM" ? fredMeta(def.id, key).catch(orGap(null)) : null,
+      ]);
       if (!row.ok || !meta) return row;
       return {
         ...row,
@@ -149,8 +123,7 @@ export async function GET(req: NextRequest) {
         freq: meta.frequency,
         seasonal: meta.seasonal,
       };
-    });
-  }
-  const live = enriched.filter((r) => r.ok);
-  return NextResponse.json({ count: live.length, of: defs.length, rows: enriched, keyed: !!key });
+    }));
+    return { count: rows.filter((r) => r.ok).length, of: defs.length, rows };
+  });
 }

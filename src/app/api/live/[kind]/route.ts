@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { istToday } from "@/lib/calendar";
+import { safeText } from "@/lib/export";
 import { isMf } from "@/lib/mf";
 import { schemes } from "@/lib/mfServer";
 import { MAX_SYMBOLS, MON_COLS, monValues, NUM_KEYS, type MonCol } from "@/lib/monitors";
@@ -57,19 +58,20 @@ async function screen(q: URLSearchParams): Promise<Table> {
   };
 }
 
-const csv = (v: Cell) => { const s = v === null ? "" : String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const csv = (v: Cell) => { const s = safeText(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-export async function GET(req: NextRequest, { params }: { params: { kind: string } }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ kind: string }> }) {
+  const { kind } = await params;
   const no = refused(req);
   if (no) return NextResponse.json({ error: no }, { status: 403 });
-  const q = req.nextUrl.searchParams, read = { quotes, screen }[params.kind];
+  const q = req.nextUrl.searchParams, read = { quotes, screen }[kind];
   if (!read) return NextResponse.json({ error: "USE /api/live/quotes OR /api/live/screen" }, { status: 404 });
   try {
     const t = await read(q);
     if (q.get("format") === "json") return NextResponse.json(t.rows.map((r) => Object.fromEntries(t.head.map((h, i) => [h, r[i]]))));
     // An empty cell is an unknown figure. The byte-order mark makes Excel read UTF-8.
     return new NextResponse(`\uFEFF${[t.head, ...t.rows].map((r) => r.map(csv).join(",")).join("\r\n")}\r\n`, {
-      headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `inline; filename="${params.kind}-${istToday()}.csv"`, "Cache-Control": "no-store" },
+      headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `inline; filename="${kind}-${istToday()}.csv"`, "Cache-Control": "no-store" },
     });
   } catch (e: unknown) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "COULD NOT BUILD THE TABLE" }, { status: 502 });

@@ -8,6 +8,7 @@ import { deskLink } from "@/lib/functionMenus";
 import { MODULE_MAP, CATEGORIES } from "@/lib/modules";
 import { PSEUDO_DESKS } from "@/lib/terminal/functionKeyMap";
 import { store } from "@/lib/store";
+import { appKey, userStorage } from "@/lib/profiles";
 
 function resolveFav(id: string): { code: string; label: string } | null {
   const mod = MODULE_MAP[id];
@@ -57,7 +58,7 @@ export default function FunctionDirectory({
   const [ctx, setCtx] = useState<{ id: string; x: number; y: number } | null>(null);
   const [collapsed, setCollapsed] = useState<string[]>(() => {
     try {
-      const raw = localStorage.getItem("bb.dir.collapsed");
+      const raw = userStorage.getItem("bb.dir.collapsed");
       const arr = raw ? JSON.parse(raw) : [];
       return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
     } catch {
@@ -68,7 +69,7 @@ export default function FunctionDirectory({
   useEffect(() => {
     setFavs(readFavs());
     function onStorage(e: StorageEvent) {
-      if (e.key === "iss.favorites") setFavs(readFavs());
+      if (appKey(e.key) === "iss.favorites") setFavs(readFavs());
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -136,7 +137,7 @@ export default function FunctionDirectory({
     setCollapsed((prev) => {
       const next = prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat];
       try {
-        localStorage.setItem("bb.dir.collapsed", JSON.stringify(next));
+        userStorage.setItem("bb.dir.collapsed", JSON.stringify(next));
       } catch {
         /* quota — ignore */
       }
@@ -272,7 +273,7 @@ export default function FunctionDirectory({
         )}
       </div>
 
-      <div className="bbmenu" role="menu" aria-label="Function menu by category">
+      <div className="bbmenu" role="group" aria-label="Function menu by category">
         {groups.map(({ cat, rows }) => {
           const shut = collapsedSet.has(cat);
           return (
@@ -295,7 +296,7 @@ export default function FunctionDirectory({
                     return (
                       <div
                         key={m.id}
-                        role="menuitem"
+                        role="link"
                         tabIndex={0}
                         onClick={() => (marking ? toggleFav(m.id) : open(m))}
                         onContextMenu={onPickHere ? (e) => {

@@ -9,6 +9,7 @@ import {
   type StrategyResult,
 } from "@/lib/strategyEngine";
 import { blackScholes } from "@/lib/options";
+import PlotSvg from "@/components/PlotSvg";
 
 function KV({ k, v, cls, explain }: { k: string; v: string; cls?: string; explain?: boolean }) {
   return <div className="kv"><span className="muted" data-explain={explain ? k : undefined}>{k}</span><strong className={cls}>{v}</strong></div>;
@@ -46,7 +47,7 @@ function PayoffChart({ s, spot, sd1, lot }: { s: StrategyResult; spot: number; s
   const zonePts = `M ${X(lo).toFixed(1)},${zeroY.toFixed(1)} L ${pts.split(" ").join(" L ")} L ${X(hi).toFixed(1)},${zeroY.toFixed(1)} Z`;
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: H }} preserveAspectRatio="none">
+      <PlotSvg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: H }} preserveAspectRatio="none">
         {/* ±1SD band */}
         <rect x={X(Math.max(spot - sd1, lo))} y={PAD} width={Math.max(X(Math.min(spot + sd1, hi)) - X(Math.max(spot - sd1, lo)), 0)} height={H - PAD * 2} fill="color-mix(in srgb, var(--amber) 7%, transparent)" />
         <path d={zonePts} fill={up ? "color-mix(in srgb, var(--green) 10%, transparent)" : "color-mix(in srgb, var(--red) 10%, transparent)"} />
@@ -68,7 +69,7 @@ function PayoffChart({ s, spot, sd1, lot }: { s: StrategyResult; spot: number; s
             <line x1={X(Math.min(Math.max(l.strike, lo), hi))} x2={X(Math.min(Math.max(l.strike, lo), hi))} y1={H - 34} y2={H - PAD} stroke={l.action === "buy" ? "var(--green)" : "var(--red)"} strokeWidth="1.5" />
           </g>
         ))}
-      </svg>
+      </PlotSvg>
       <div className="pills" style={{ marginTop: 4 }}>
         <span className="badge fnc">■ PAYOFF ×{lot}</span>
         <span className="badge ok">— ZERO</span>

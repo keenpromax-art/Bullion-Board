@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertPublic, fetchPublic, readCapped } from "@/lib/safeFetch";
 
 // Fetch an article URL server-side and return clean readable text.
 // Used by the news desks so a click reads inline instead of a new tab.
@@ -50,14 +51,6 @@ function proxyParagraphs(text: string): string[] {
     seen.add(k);
     return true;
   });
-}
-function blockedHost(host: string): boolean {
-  const h = host.toLowerCase().split(":")[0];
-  if (h === "localhost" || h.endsWith(".localhost")) return true;
-  if (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(h)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-  if (/^\[?(::1|fe80|fc00|fd)/i.test(h)) return true;
-  return false;
 }
 
 function decode(s: string): string {
@@ -157,11 +150,13 @@ export async function GET(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "bad url" }, { status: 400 });
   }
-  if ((u.protocol !== "http:" && u.protocol !== "https:") || blockedHost(u.hostname)) {
+  try {
+    await assertPublic(u);
+  } catch {
     return NextResponse.json({ error: "url not allowed" }, { status: 400 });
   }
   try {
-    const r = await fetch(u.toString(), {
+    const r = await fetchPublic(u.toString(), {
       headers: BROWSER_HEADERS,
       signal: AbortSignal.timeout(15000),
       cache: "no-store",
@@ -176,12 +171,10 @@ export async function GET(req: NextRequest) {
         throw new Error("publisher hides this link — use OPEN ORIGINAL ↗");
       }
     }
-    const buf = await r.arrayBuffer();
-    if (buf.byteLength > 1_500_000) throw new Error("page too large");
     // Press/RSS pages are UTF-8 in practice; non-fatal keeps one stray byte
     // from nuking the whole document (fatal:true + meta-sniff fallback caused
     // whole-page latin1 mojibake on a single bad byte).
-    const html = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+    const html = await readCapped(r, 1_500_000);
     const title = pickH1(html);
     const paragraphs = extractBody(html, title);
     if (!paragraphs.length) throw new Error("no readable text found");

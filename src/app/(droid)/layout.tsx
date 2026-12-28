@@ -6,7 +6,6 @@ export const metadata: Metadata = {
   description:
     "Bullion Droid — mobile-first companion to the Bullion Board NSE quant terminal. Indices, watchlists, security research, option chain and AI, on a phone.",
   applicationName: "Bullion Droid",
-  manifest: "/manifest",
 };
 
 export const viewport: Viewport = {

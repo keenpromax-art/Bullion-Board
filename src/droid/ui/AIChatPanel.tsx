@@ -5,9 +5,10 @@
 // current screen context automatically and always carries NO_INVENT.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { aiSystem, streamChat, NO_INVENT, type ChatMessage } from "@/lib/ai";
+import type { ChatMessage } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { ErrorState, Skeleton } from "./Pills";
+import { userStorage } from "@/lib/profiles";
 
 interface Msg {
   role: "user" | "assistant";
@@ -31,7 +32,7 @@ const now = () => {
 
 function loadSessions(): Session[] {
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = userStorage.getItem(KEY);
     const arr = raw ? (JSON.parse(raw) as Session[]) : [];
     return Array.isArray(arr) ? arr : [];
   } catch {
@@ -41,7 +42,7 @@ function loadSessions(): Session[] {
 
 function saveSessions(list: Session[]): void {
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(list.slice(0, 40)));
+    userStorage.setItem(KEY, JSON.stringify(list.slice(0, 40)));
   } catch {
     /* quota */
   }
@@ -138,17 +139,17 @@ export default function AIChatPanel({
     setBusy(true);
     abort.current = new AbortController();
 
-    const history: ChatMessage[] = [
-      {
-        role: "system",
-        content: `${symbol ? aiSystem.deskChatSecurity(symbol, null, desk) : aiSystem.deskChat(desk)} SCREEN CONTEXT: ${context}. ${NO_INVENT}`,
-      },
-      ...msgs.slice(-10).map((m) => ({ role: m.role, content: m.text }) as ChatMessage),
-      { role: "user", content: q },
-    ];
-
     let full = "";
     try {
+      const { aiSystem, streamChat, NO_INVENT } = await import("@/lib/ai");
+      const history: ChatMessage[] = [
+        {
+          role: "system",
+          content: `${symbol ? aiSystem.deskChatSecurity(symbol, null, desk) : aiSystem.deskChat(desk)} SCREEN CONTEXT: ${context}. ${NO_INVENT}`,
+        },
+        ...msgs.slice(-10).map((m) => ({ role: m.role, content: m.text }) as ChatMessage),
+        { role: "user", content: q },
+      ];
       await streamChat(history, {
         model: store.getORModel(),
         apiKey: store.getORKey(),

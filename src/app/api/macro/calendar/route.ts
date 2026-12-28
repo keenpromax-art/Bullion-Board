@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { fredKey, fredObservations, fredReleaseDates, fredSeriesRelease } from "@/lib/fred";
+import { NextRequest } from "next/server";
+import { fredObservations, fredReleaseDates, fredSeriesRelease } from "@/lib/fred";
+import { orGap, withFred } from "@/lib/fredRoute";
 
-// Terminal ECO-style economic calendar, powered by the FRED key:
+// Terminal ECO-style economic calendar, read with the reader's FRED key:
 // official release schedules (fred/release/dates) + latest observations
 // for Prior/Actual. FRED publishes no consensus survey and no intraday
 // times — typical ET times are attached statically and flagged as such.
@@ -22,7 +23,7 @@ const EVENTS: CalEvent[] = [
   { series: "CPIAUCSL", event: "CPI", group: "US INFLATION", imp: "HIGH", time: "08:30 ET", freq: "M", unit: "IDX" },
   { series: "PCEPILFE", event: "CORE PCE", group: "US INFLATION", imp: "HIGH", time: "08:30 ET", freq: "M", unit: "IDX" },
   { series: "PPIACO", event: "PPI", group: "US INFLATION", imp: "MED", time: "08:30 ET", freq: "M", unit: "IDX" },
-  { series: "PPIFIS", event: "PPI FINAL DEMAND", group: "US INFLATION", imp: "MED", time: "08:30 ET", freq: "M", unit: "IDX" },
+  { series: "PPIFIS", via: "PPIACO", event: "PPI FINAL DEMAND", group: "US INFLATION", imp: "MED", time: "08:30 ET", freq: "M", unit: "IDX" },
   { series: "CPILFESL", via: "CPIAUCSL", event: "CORE CPI IDX", group: "US INFLATION", imp: "HIGH", time: "08:30 ET", freq: "M", unit: "IDX" },
   { series: "CPIAUCNS", via: "CPIAUCSL", event: "CPI NSA IDX", group: "US INFLATION", imp: "LOW", time: "08:30 ET", freq: "M", unit: "IDX" },
   { series: "PCEPI", via: "PCEPILFE", event: "PCE DEFLATOR", group: "US INFLATION", imp: "MED", time: "08:30 ET", freq: "M", unit: "IDX" },
@@ -41,6 +42,10 @@ const EVENTS: CalEvent[] = [
 
 // 2026 FOMC decision dates (2nd day of each meeting, Fed-published schedule).
 const FOMC_2026 = ["2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17", "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09"];
+
+// Events share a release, and so its calendar.
+const lookupOf = (ev: CalEvent) => ev.via ?? ev.series!;
+const CALLS = EVENTS.length + 2 * new Set(EVENTS.map(lookupOf)).size;
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
@@ -100,25 +105,25 @@ interface CalRow {
 }
 
 export async function GET(req: NextRequest) {
-  const key = fredKey(req.nextUrl.searchParams.get("fkey"));
-  if (!key) {
-    return NextResponse.json(
-      { error: "FRED key missing — add FRED_API_KEY env or ?fkey= (free at fred.stlouisfed.org)", upcoming: [], recent: [] },
-      { status: 401 }
-    );
-  }
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const dayMs = 86400000;
   const t0 = new Date(todayStr + "T12:00:00").getTime();
-  try {
+  return withFred(req, CALLS, async (key) => {
+    const asked = new Map<string, Promise<{ rel: { name: string }; dates: string[] }>>();
+    const schedule = (id: string) => {
+      let p = asked.get(id);
+      if (!p) {
+        p = fredSeriesRelease(id, key).then(async (rel) => ({ rel, dates: await fredReleaseDates(rel.id, key).catch(orGap([] as string[])) }));
+        asked.set(id, p);
+      }
+      return p;
+    };
     const rows = await pool(EVENTS, 6, async (ev): Promise<CalRow[]> => {
-      const lookup = ev.via ?? ev.series!;
       try {
-        const rel = await fredSeriesRelease(lookup, key);
-        const [dates, obs] = await Promise.all([
-          fredReleaseDates(rel.id, key).catch(() => [] as string[]),
-          fredObservations(ev.series!, key, 4).catch(() => [] as { date: string; value: number }[]),
+        const [{ rel, dates }, obs] = await Promise.all([
+          schedule(lookupOf(ev)),
+          fredObservations(ev.series!, key, { limit: 4 }).catch(orGap([] as { date: string; value: number }[])),
         ]);
         const L0 = obs[0], L1 = obs[1];
         const out: CalRow[] = [];
@@ -148,8 +153,8 @@ export async function GET(req: NextRequest) {
           });
         }
         return out;
-      } catch {
-        return [];
+      } catch (e: unknown) {
+        return orGap([] as CalRow[])(e);
       }
     });
 
@@ -167,8 +172,6 @@ export async function GET(req: NextRequest) {
     const all = [...rows.flat(), ...statik];
     const upcoming = all.filter((r) => r.inDays >= 0).sort((a, b) => a.date.localeCompare(b.date) || a.timeET.localeCompare(b.timeET));
     const recent = all.filter((r) => r.inDays < 0).sort((a, b) => b.date.localeCompare(a.date));
-    return NextResponse.json({ asOf: todayStr, count: all.length, upcoming, recent, keyed: true });
-  } catch (e: unknown) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "calendar failed", upcoming: [], recent: [] }, { status: 502 });
-  }
+    return { asOf: todayStr, count: all.length, upcoming, recent };
+  });
 }

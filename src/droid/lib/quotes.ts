@@ -4,6 +4,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { fredHeaders } from "@/lib/store";
 import type { Quote } from "@/lib/types";
 import type { HistResp } from "./types";
 import { droidStore } from "./droidStore";
@@ -32,15 +33,22 @@ function peek<T>(key: string): { data: T; ts: number } | null {
   return hit && Date.now() - hit.ts < KEEP_MS ? (hit as { data: T; ts: number }) : null;
 }
 
+/** With the reader's FRED key an FI answer holds FRED data, which its terms do not let us keep. */
+const holdsFred = (url: string) => url.startsWith("/api/fi/") && "x-fred-key" in fredHeaders();
+
+function keep(key: string, data: unknown): void {
+  store.delete(key);
+  store.set(key, { data, ts: Date.now() });
+  if (store.size > MAX_ENTRIES) store.delete(store.keys().next().value as string);
+}
+
 /** GET through the cache. Two screens asking for one URL share one request. */
 function load<T>(url: string): Promise<T> {
   const running = inflight.get(url);
   if (running) return running as Promise<T>;
   const p = json<T>(url)
     .then((data) => {
-      store.delete(url);
-      store.set(url, { data, ts: Date.now() });
-      if (store.size > MAX_ENTRIES) store.delete(store.keys().next().value as string);
+      if (!holdsFred(url)) keep(url, data);
       return data;
     })
     .finally(() => inflight.delete(url));
@@ -135,7 +143,7 @@ export function pollMs(): number {
 }
 
 async function json<T>(url: string): Promise<T> {
-  const r = await fetch(url, { cache: "no-store" });
+  const r = await fetch(url, { cache: "no-store", headers: url.startsWith("/api/fi/") ? fredHeaders() : undefined });
   const j = await r.json().catch(() => null);
   if (!r.ok || !j || j.error) {
     throw new Error(String(j?.error ?? `${r.status} TAPE OFF`));
@@ -145,7 +153,7 @@ async function json<T>(url: string): Promise<T> {
 
 // ---------- quote ----------
 
-const CONCURRENCY = 6;
+const BATCH = 40; // the route takes no more at once
 
 const quoteUrl = (s: string) => `/api/quote?symbol=${encodeURIComponent(s)}`;
 
@@ -166,19 +174,20 @@ export function useQuotes(symbols: string[]): AsyncState<Record<string, Quote>> 
     },
     fetch: async () => {
       const out: Record<string, Quote> = {};
-      const queue = [...symbols];
-      let failed = 0;
-      const worker = async () => {
-        for (let s = queue.shift(); s; s = queue.shift()) {
-          try {
-            out[s] = await load<Quote>(quoteUrl(s));
-          } catch {
-            failed++;
+      const chunks: string[][] = [];
+      for (let i = 0; i < symbols.length; i += BATCH) chunks.push(symbols.slice(i, i + BATCH));
+      // One request for the list, not one per stock: a phone radio pays for each.
+      const done = await Promise.allSettled(
+        chunks.map(async (part) => {
+          const { quotes } = await load<{ quotes: Record<string, Quote> }>(`/api/quote?symbols=${part.map(encodeURIComponent).join(",")}`);
+          for (const s of part) {
+            if (!quotes[s]) continue;
+            out[s] = quotes[s];
+            keep(quoteUrl(s), quotes[s]);
           }
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, queue.length)) }, worker));
-      if (!Object.keys(out).length && failed) throw new Error("QUOTE TAPE OFF — RETRY");
+        })
+      );
+      if (!Object.keys(out).length && done.some((r) => r.status === "rejected")) throw new Error("QUOTE TAPE OFF — RETRY");
       return out;
     },
   };

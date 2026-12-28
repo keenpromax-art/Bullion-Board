@@ -191,7 +191,17 @@ export async function getUniverse(): Promise<UniverseIndex | null> {
   return loading;
 }
 
+const FRESH_MS = 6 * 60 * 60 * 1000;
+let refreshing: Promise<UniverseIndex> | null = null;
+
+/** A crawl takes minutes, so callers share one, and a fresh index is reused. */
 export async function refreshUniverse(): Promise<UniverseIndex> {
+  const have = await getUniverse().catch(() => null);
+  if (have && Date.now() - Date.parse(have.builtAt) < FRESH_MS) return have;
+  return (refreshing ??= rebuild().finally(() => { refreshing = null; }));
+}
+
+async function rebuild(): Promise<UniverseIndex> {
   const idx = await crawlUniverse();
   cache = idx;
   try {

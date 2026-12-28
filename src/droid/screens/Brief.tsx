@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { droidStore, todayKey } from "../lib/droidStore";
 import { useApi, useApiPoll, useMounted, useQuotes } from "../lib/quotes";
@@ -94,6 +93,7 @@ export default function Brief() {
           return q ? `${s.replace(/\.(NS|BO)$/, "")} ${q.regularMarketPrice.toFixed(1)} (${q.regularMarketChangePercent.toFixed(2)}%)` : `${s} GAP`;
         })
         .join(", ");
+      const { chatComplete, aiSystem, NO_INVENT } = await import("@/lib/ai");
       const text = await chatComplete(
         [
           { role: "system", content: `${aiSystem.deskChat("MORNING BRIEF")} ${NO_INVENT}` },

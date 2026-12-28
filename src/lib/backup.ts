@@ -1,7 +1,10 @@
 // Backup & restore — moves all browser state across devices without accounts.
 // Everything the app persists lives under `iss.*` (store, AI sessions,
 // reader, ochain logs…) and `bb.*` (workspaces, command history). A backup
-// is a JSON snapshot of those keys; restore writes them back verbatim.
+// is a JSON snapshot of those keys; restore writes them back verbatim. Both
+// cover the open profile only.
+
+import { userStorage } from "@/lib/profiles";
 
 export const BACKUP_VERSION = 1;
 
@@ -21,11 +24,9 @@ export interface BackupFile {
 export function collectBackup(includeSecrets: boolean): BackupFile {
   const data: Record<string, string> = {};
   if (typeof window !== "undefined") {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i);
-      if (!k || !PREFIXES.some((p) => k.startsWith(p))) continue;
+    for (const k of userStorage.keys()) {
       if (!includeSecrets && SECRET_KEYS.includes(k)) continue;
-      const v = window.localStorage.getItem(k);
+      const v = userStorage.getItem(k);
       if (v !== null) data[k] = v;
     }
   }
@@ -78,7 +79,7 @@ export function restoreBackup(data: Record<string, string>): number {
   let n = 0;
   for (const [k, v] of Object.entries(data)) {
     try {
-      window.localStorage.setItem(k, v);
+      userStorage.setItem(k, v);
       n++;
     } catch {
       /* quota — keep what landed */

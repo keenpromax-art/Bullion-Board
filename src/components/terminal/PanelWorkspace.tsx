@@ -220,6 +220,7 @@ export default function PanelWorkspace({
         role="separator"
         aria-orientation={vertical ? "vertical" : "horizontal"}
         aria-label={label}
+        aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round((kind === "col" ? splits.col : kind === "rowL" ? rowL : rowR) * 100)}
         tabIndex={0}
         title="DRAG TO RESIZE PANELS"
         onPointerDown={(e) => {
@@ -287,6 +288,7 @@ export default function PanelWorkspace({
         role="separator"
         aria-orientation={vertical ? "vertical" : "horizontal"}
         aria-label={vertical ? "Resize panel columns" : "Resize panel rows"}
+        aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(pos * 100)}
         tabIndex={0}
         title="DRAG TO RESIZE PANELS"
         onPointerDown={(e) => {

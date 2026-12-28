@@ -40,7 +40,7 @@ function LevelRows({ levels }: { levels: DeskPlanLevel[] }) {
   }
   return (
     <div className="scrollx">
-      <table className="plain">
+      <table className="plain" style={{ minWidth: 0 }}>
         <thead>
           <tr>
             <th>Role</th>

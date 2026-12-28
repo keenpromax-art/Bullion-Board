@@ -4,6 +4,7 @@
 
 import { store } from "@/lib/store";
 import type { BriefCache, DroidMode, DroidNotif, DroidPrefs, WatchList } from "./types";
+import { userStorage } from "@/lib/profiles";
 
 const K = {
   mode: "bb.droid.mode.v1",
@@ -21,7 +22,7 @@ export const DEFAULT_LIST_ID = "wl-main";
 function read<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = userStorage.getItem(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -32,7 +33,7 @@ function read<T>(key: string, fallback: T): T {
 function write(key: string, val: unknown): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(val));
+    userStorage.setItem(key, JSON.stringify(val));
   } catch {
     /* quota — ignore */
   }

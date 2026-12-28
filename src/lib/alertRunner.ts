@@ -5,6 +5,7 @@
 import { alertState, alertTitle, evaluate, KIND_SPEC, ruleText, type Alert, type AlertData, type AlertLogRow } from "./alerts";
 import { istToday, nextEvent, type CalendarPayload } from "./calendar";
 import { store } from "./store";
+import { profileId, userStorage } from "@/lib/profiles";
 
 const LOG_KEY = "iss.alertlog.v1";
 export const ALERT_EVENT = "bb:alerts";
@@ -12,7 +13,7 @@ export const POLL_MS = 60_000;
 
 export function readAlertLog(): AlertLogRow[] {
   try {
-    const r = JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]");
+    const r = JSON.parse(userStorage.getItem(LOG_KEY) ?? "[]");
     return Array.isArray(r) ? r : [];
   } catch {
     return [];
@@ -20,7 +21,7 @@ export function readAlertLog(): AlertLogRow[] {
 }
 
 export function clearAlertLog(): void {
-  try { localStorage.removeItem(LOG_KEY); } catch { /* blocked storage */ }
+  try { userStorage.removeItem(LOG_KEY); } catch { /* blocked storage */ }
   window.dispatchEvent(new Event(ALERT_EVENT));
 }
 
@@ -75,8 +76,13 @@ async function takeBackgroundHits(): Promise<void> {
   try {
     const c = await caches.open(BG_CACHE), r = await c.match(BG_HITS);
     if (!r) return;
-    const hits: Array<{ id: number; detail: string; ts: number }> = await r.json();
-    await c.delete(BG_HITS);
+    const all: Array<{ id: number; who?: string; detail: string; ts: number }> = await r.json();
+    // Hits for another profile wait until that person opens the app.
+    const mine = (h: { who?: string }) => (h.who ?? "") === profileId();
+    const hits = all.filter(mine), rest = all.filter((h) => !mine(h));
+    if (!hits.length) return;
+    if (rest.length) await c.put(BG_HITS, new Response(JSON.stringify(rest)));
+    else await c.delete(BG_HITS);
     const log: AlertLogRow[] = [];
     store.setAlerts(store.getAlerts().map((a) => {
       const h = hits.find((x) => x.id === a.id);
@@ -94,7 +100,7 @@ async function mirrorForBackground(): Promise<void> {
     const today = istToday();
     const list = store.getAlerts().filter((a) => KIND_SPEC[a.kind].needs === "quote" && alertState(a, today) === "ARMED"
       && !(a.lastHit && istToday(a.lastHit) === today))
-      .map((a) => ({ id: a.id, symbol: a.symbol, kind: a.kind, value: a.value, expires: a.expires ?? null, title: alertTitle(a) }));
+      .map((a) => ({ id: a.id, who: profileId(), symbol: a.symbol, kind: a.kind, value: a.value, expires: a.expires ?? null, title: alertTitle(a) }));
     await (await caches.open(BG_CACHE)).put(BG_LIST, new Response(JSON.stringify(list)));
     if (!list.length || Notification.permission !== "granted") return;
     const reg: any = await navigator.serviceWorker?.getRegistration();
@@ -104,7 +110,7 @@ async function mirrorForBackground(): Promise<void> {
 }
 
 function writeLog(rows: AlertLogRow[]): void {
-  try { localStorage.setItem(LOG_KEY, JSON.stringify([...rows, ...readAlertLog()].slice(0, 500))); } catch { /* quota */ }
+  try { userStorage.setItem(LOG_KEY, JSON.stringify([...rows, ...readAlertLog()].slice(0, 500))); } catch { /* quota */ }
 }
 
 let running = false;
@@ -127,11 +133,12 @@ export async function runAlerts(): Promise<number> {
       await Promise.all([
         eachLimit(need("quote"), 6, async (s) => {
           const q = await getJson<any>(`/api/quote?symbol=${encodeURIComponent(s)}`, 30_000);
-          if (q?.regularMarketPrice > 0) at(s).quote = { price: q.regularMarketPrice, pct: q.regularMarketChangePercent ?? 0 };
+          // A price found for another ticker must never fire this alert.
+          if (q?.regularMarketPrice > 0 && !q.resolvedFrom) at(s).quote = { price: q.regularMarketPrice, pct: q.regularMarketChangePercent ?? 0 };
         }),
         eachLimit(need("bars"), 4, async (s) => {
           const h = await getJson<any>(`/api/history?symbol=${encodeURIComponent(s)}&range=2y&interval=1d`, 5 * 60_000);
-          if (h?.bars?.length) at(s).bars = h.bars;
+          if (h?.bars?.length && !h.resolvedFrom) at(s).bars = h.bars;
         }),
         cal.length && getJson<CalendarPayload>(`/api/calendar?symbols=${encodeURIComponent(cal.join(","))}`, 3600_000).then((c) => {
           const ex = (c?.events ?? []).filter((e) => e.kind === "EXDIV" || e.kind === "SPLIT");

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { freeCatalogue, modelsFor } from "@/lib/aiServer";
 
 /**
  * Validate an OpenRouter key without spending anything useful.
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, verdict: "NO KEY", detail: "Nothing to test — paste a key or set OPENROUTER_API_KEY." }, { status: 200 });
   }
   const usingOwnKey = !!(body.apiKey || "").trim();
-  const model = body.model || "nvidia/nemotron-3-super-120b-a12b:free";
+  const model = modelsFor(body.model, usingOwnKey, await freeCatalogue().catch(() => null))[0].id;
 
   try {
     const r = await fetch(OPENROUTER_URL, {
@@ -71,15 +72,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const t = await r.text();
     // The three failure modes look identical to the user but need different
     // fixes, so they are named rather than collapsed into "failed".
     const map: Record<number, string> = {
-      401: "REJECTED — that key is invalid, revoked, or mistyped. Copy it again from openrouter.ai/keys.",
-      402: "NO CREDIT — the key is valid but has no balance. Free models still need a topped-up account.",
-      403: "BLOCKED — OpenRouter refused this key for this model. Pick another model, or check the key's permissions.",
-      429: "RATE LIMITED — the key is valid, the free tier is just busy. This is not a key problem.",
-      404: "MODEL GONE — the key may be fine but that model id has left the catalogue. Pick another model.",
+      401: "That key is invalid, revoked, or mistyped. Copy it again from openrouter.ai/keys.",
+      402: "The key is valid but has no balance. Free models still need a topped-up account.",
+      403: "OpenRouter refused this key for this model. Pick another model, or check the key's permissions.",
+      429: "The key is valid, the free tier is just busy. This is not a key problem.",
+      404: "The key may be fine but that model id has left the catalogue. Pick another model.",
     };
     return NextResponse.json({
       ok: false,
@@ -93,7 +93,7 @@ verdict:
   : r.status === 404 ? "MODEL GONE"
   : r.status === 429 ? "RATE LIMITED"
   : `HTTP ${r.status}`,
-      detail: map[r.status] ?? `OpenRouter ${r.status}: ${t.slice(0, 200)}`,
+      detail: map[r.status] ?? `OpenRouter answered ${r.status}.`,
       source,
     });
   } catch (e: unknown) {

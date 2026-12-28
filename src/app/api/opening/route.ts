@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { yahooFetch } from "@/lib/yahoo";
 import {
-  CAPTURE_SLOTS, DECISION_MIN, GAP_INTERCEPT, INPUT_CLIP, MODEL_PROVENANCE, NIFTY_CLOSE_HHMM, OPENING_UNIVERSE,
+  CAPTURE_SLOTS, DAY_PROVENANCE, DECISION_MIN, GAP_INTERCEPT, INPUT_CLIP, MODEL_PROVENANCE, NIFTY_CLOSE_HHMM, OPENING_UNIVERSE,
   PRE_OPEN_LEGS, STALE_SHARE_WARN, TARGET_SESSION_LABEL, VIX_THRESHOLD,
-  buildConfirm, buildLegVote, buildScore, gapBand, gapState, istDateFromUnix, istHHMMFromUnix,
+  buildConfirm, buildDayScore, buildLegVote, buildScore, gapBand, gapState, istDateFromUnix, istHHMMFromUnix,
   istMinutes, istNow, istStamp, istUnix, nearestSlot, openingTarget, breadthKeyForTarget,
   pctChange, predictedSessionDate, round2, sessionDateLabel, sessionPhase, shouldBeLive,
   sinceCloseMove, targetLegOverlap, targetSession,
@@ -473,6 +473,13 @@ export async function GET(req: NextRequest) {
     if (egapPct !== null && Math.abs(egapPct) < 0.15)
       caveats.push(`${scope}FORECAST GAP ${egapPct >= 0 ? "+" : ""}${egapPct.toFixed(2)}% IS INSIDE THE ±0.15% NO-EDGE BAND`);
 
+    // ---- the day model: the whole session's move, built on the gap forecast ----
+    // Only for a fitted GAP_CALL market: a transferred index gets the gap call
+    // (direction carries) but not a close-to-close probability measured elsewhere.
+    const day = t.mode === "GAP_CALL" && t.calibrated ? buildDayScore(predict) : null;
+    if (day?.missing.length)
+      caveats.push(`DAY MODEL: NO ${day.missing.join(", ")} READING — ITS σ IS WIDENED TO ${day.sigmaPct.toFixed(2)}%`);
+
     // ---- breadth, and whether it is even admissible ----
     const sessionFresh = !!breadth?.rows.length && !!nOpen;
     let breadthOut: Record<string, unknown> | null = null;
@@ -563,6 +570,7 @@ export async function GET(req: NextRequest) {
         calibrated: t.calibrated,
         note: "GAP = INTERCEPT + Σ BETA × LEG MOVE SINCE THE NIFTY CLOSE (EACH CAPPED AT ±3%). P(UP) = Φ(GAP ÷ σ), σ = THE REGIME'S OUT-OF-SAMPLE RESIDUAL WIDENED FOR ANY MISSING OR STALE LEG. SCORE = 2·P(UP) − 1.",
       },
+      day: day ? { ...day, model: DAY_PROVENANCE } : null,
       reference: {
         niftyCloseDate: refDate,
         niftyCloseIST: NIFTY_CLOSE_HHMM,

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ipoEvents, macroEvents, mergeEvents, type CalendarLeg, type CalendarPayload, type CalEvent } from "./calendar";
 import { heldSymbols } from "./portfolio";
+import { fredFetch } from "./fredClient";
 import { store } from "./store";
 
 export interface CalendarState { events: CalEvent[]; legs: CalendarLeg[]; loading: boolean; reload: () => void }
@@ -34,6 +35,7 @@ export function useCalendar(symbols: string[], full = true): CalendarState {
 
   useEffect(() => {
     let alive = true;
+    const stop = new AbortController();
     setLoading(true);
     const ev: CalEvent[] = [], lg: CalendarLeg[] = [];
     const leg = async (source: string, fn: () => Promise<CalEvent[]>) => {
@@ -59,12 +61,11 @@ export function useCalendar(symbols: string[], full = true): CalendarState {
         return ipoEvents(b);
       }));
       jobs.push(leg("FRED MACRO RELEASES", async () => {
-        const k = store.getFredKey();
-        return macroEvents((await get(`/api/macro/calendar${k ? `?fkey=${encodeURIComponent(k)}` : ""}`)).upcoming ?? []);
+        return macroEvents((await fredFetch("/api/macro/calendar", { signal: stop.signal })).upcoming ?? []);
       }));
     }
     Promise.all(jobs).finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    return () => { alive = false; stop.abort(); };
   }, [key, full, n]);
 
   return { events, legs, loading, reload: useCallback(() => setN((x) => x + 1), []) };

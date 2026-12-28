@@ -2,6 +2,8 @@
 // P&L, XIRR and time-weighted return out. Pure maths first, browser storage at
 // the bottom, so the desk, the Droid screen and the risk desk share one book.
 
+import { userStorage } from "@/lib/profiles";
+
 export type TxnType = "OPEN" | "BUY" | "SELL" | "DIV" | "SPLIT" | "BONUS";
 
 export interface Txn {
@@ -47,14 +49,36 @@ export function sortTxns(txns: Txn[]): Txn[] {
 
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 
+/** One portfolio's position in one security. Portfolios shown together stay
+ *  apart in the maths: each books its own splits and sells its own lots. */
+const posKey = (t: Txn) => `${t.pf}|${t.symbol}`;
+
+/** Sales cut to the shares held, with their share of the charges, so returns
+ *  leave out the same extra the ledger does. */
+function fillSells(txns: Txn[]): Txn[] {
+  const held = new Map<string, number>();
+  return sortTxns(txns).flatMap((t) => {
+    const k = posKey(t), q = held.get(k) ?? 0;
+    if (t.type === "BUY" || t.type === "OPEN") held.set(k, q + t.qty);
+    else if (t.type === "SPLIT" || t.type === "BONUS") held.set(k, q * t.ratio);
+    else if (t.type === "SELL") {
+      const fill = Math.min(t.qty, q);
+      held.set(k, q - fill);
+      if (fill <= EPS) return [];
+      if (t.qty - fill > EPS) return [{ ...t, qty: fill, fees: (t.fees * fill) / t.qty }];
+    }
+    return [t];
+  });
+}
+
 /** First-in first-out matching, the method Indian capital-gains tax uses. */
 export function buildLedger(txns: Txn[]): Ledger {
   const by = new Map<string, Holding>();
   const realised: RealisedRow[] = [];
   const problems: string[] = [];
   for (const t of sortTxns(txns)) {
-    const h = by.get(t.symbol) ?? { symbol: t.symbol, qty: 0, avg: 0, invested: 0, lots: [], realised: 0, dividends: 0, undated: false };
-    by.set(t.symbol, h);
+    const h = by.get(posKey(t)) ?? { symbol: t.symbol, qty: 0, avg: 0, invested: 0, lots: [], realised: 0, dividends: 0, undated: false };
+    by.set(posKey(t), h);
     if (t.type === "OPEN" || t.type === "BUY") {
       if (!t.date) h.undated = true;
       h.lots.push({ date: t.date, qty: t.qty, cost: t.price + (t.qty ? t.fees / t.qty : 0) });
@@ -80,12 +104,19 @@ export function buildLedger(txns: Txn[]): Ledger {
       if (left > EPS) problems.push(`${t.symbol} ${t.date}: SOLD ${t.qty}, ONLY ${+(t.qty - left).toFixed(4)} HELD. THE EXTRA IS IGNORED.`);
     }
   }
+  const merged = new Map<string, Holding>();
   for (const h of by.values()) {
+    const m = merged.get(h.symbol);
+    if (!m) { merged.set(h.symbol, h); continue; }
+    m.lots = [...m.lots, ...h.lots].sort((a, b) => a.date.localeCompare(b.date));
+    m.realised += h.realised; m.dividends += h.dividends; m.undated ||= h.undated;
+  }
+  for (const h of merged.values()) {
     h.qty = h.lots.reduce((a, l) => a + l.qty, 0);
     h.invested = h.lots.reduce((a, l) => a + l.qty * l.cost, 0);
     h.avg = h.qty > EPS ? h.invested / h.qty : 0;
   }
-  const all = [...by.values()];
+  const all = [...merged.values()];
   return {
     holdings: all.filter((h) => h.qty > EPS).sort((a, b) => b.invested - a.invested),
     closed: all.filter((h) => h.qty <= EPS),
@@ -95,14 +126,15 @@ export function buildLedger(txns: Txn[]): Ledger {
 
 /** Shares held at the end of `date`. Undated opening lots count as always held. */
 export function heldOn(txns: Txn[], symbol: string, date: string): number {
-  let q = 0;
+  const q: Record<string, number> = {};
   for (const t of sortTxns(txns)) {
     if (t.symbol !== symbol || t.date > date) continue;
-    if (t.type === "OPEN" || t.type === "BUY") q += t.qty;
-    else if (t.type === "SELL") q = Math.max(0, q - t.qty);
-    else if (t.type === "SPLIT" || t.type === "BONUS") q *= t.ratio;
+    q[t.pf] ??= 0;
+    if (t.type === "OPEN" || t.type === "BUY") q[t.pf] += t.qty;
+    else if (t.type === "SELL") q[t.pf] = Math.max(0, q[t.pf] - t.qty);
+    else if (t.type === "SPLIT" || t.type === "BONUS") q[t.pf] *= t.ratio;
   }
-  return q;
+  return Object.values(q).reduce((a, x) => a + x, 0);
 }
 
 // ---------- returns ----------
@@ -111,7 +143,7 @@ export interface Flow { date: string; amount: number }
 
 /** Cash out of pocket is negative, cash received is positive. */
 export function cashFlows(txns: Txn[]): Flow[] {
-  return sortTxns(txns).flatMap((t) => {
+  return fillSells(txns).flatMap((t) => {
     if (t.type === "BUY" || (t.type === "OPEN" && t.date)) return [{ date: t.date, amount: -(t.qty * t.price + t.fees) }];
     if (t.type === "SELL" || t.type === "DIV") return [{ date: t.date, amount: t.qty * t.price - t.fees }];
     return [];
@@ -152,7 +184,7 @@ function splitFactor(txns: Txn[], symbol: string, after: string): number {
 /** Daily time-weighted growth of 100 beside the benchmark over the same days.
  *  Money in counts from the start of its day, money out from the end. */
 export function timeWeighted(txns: Txn[], prices: Record<string, PriceBar[]>, bench: PriceBar[]): TwrResult {
-  const dated = sortTxns(txns).filter((t) => t.date);
+  const dated = fillSells(txns.filter((t) => t.date));
   const missing = [...new Set(dated.map((t) => t.symbol))].filter((s) => !prices[s]?.length);
   const use = dated.filter((t) => !missing.includes(t.symbol));
   const none: TwrResult = { dates: [], book: [], bench: [], value: [], bookPct: null, benchPct: null, missing };
@@ -170,7 +202,7 @@ export function timeWeighted(txns: Txn[], prices: Record<string, PriceBar[]>, be
     let inflow = 0, outflow = 0;
     while (k < use.length && use[k].date <= d.date) {
       const t = use[k++];
-      const f = splitFactor(use, t.symbol, t.date);
+      const f = splitFactor(use.filter((x) => x.pf === t.pf), t.symbol, t.date);
       if (t.type === "BUY" || t.type === "OPEN") { units[t.symbol] += t.qty * f; inflow += t.qty * t.price + t.fees; px[t.symbol] ??= t.price / f; }
       else if (t.type === "SELL") { units[t.symbol] = Math.max(0, units[t.symbol] - t.qty * f); outflow += t.qty * t.price - t.fees; }
       else if (t.type === "DIV") outflow += t.qty * t.price - t.fees;
@@ -360,7 +392,7 @@ export function loadBook(): Book {
   const fresh: Book = { portfolios: [{ id: "main", name: "MAIN" }], active: "main", txns: [] };
   if (typeof window === "undefined") return fresh;
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Book> | null;
+    const raw = JSON.parse(userStorage.getItem(KEY) ?? "null") as Partial<Book> | null;
     if (raw && Array.isArray(raw.portfolios) && raw.portfolios.length && Array.isArray(raw.txns)) {
       const ids = new Set(raw.portfolios.map((p) => p.id));
       return {
@@ -368,7 +400,7 @@ export function loadBook(): Book {
         active: raw.active && (raw.active === ALL_PF || ids.has(raw.active)) ? raw.active : raw.portfolios[0].id,
       };
     }
-    const old = JSON.parse(localStorage.getItem(LEGACY) ?? "[]") as Array<{ symbol: string; qty: number; avg: number }>;
+    const old = JSON.parse(userStorage.getItem(LEGACY) ?? "[]") as Array<{ symbol: string; qty: number; avg: number }>;
     if (Array.isArray(old)) {
       fresh.txns = old.filter((p) => p?.symbol && p.qty > 0 && p.avg > 0)
         .map((p) => ({ id: newId(), pf: "main", type: "OPEN" as const, symbol: p.symbol, date: "", qty: p.qty, price: p.avg, fees: 0, ratio: 1 }));
@@ -381,7 +413,7 @@ export function loadBook(): Book {
 /** False when the browser refused the write (private mode or quota). */
 export function saveBook(b: Book): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify(b));
+    userStorage.setItem(KEY, JSON.stringify(b));
     window.dispatchEvent(new Event(BOOK_EVENT));
     return true;
   } catch {

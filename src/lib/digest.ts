@@ -4,12 +4,14 @@
 // that was not given, or carries a figure its cited headlines do not contain is
 // dropped here, so the reader never depends on the model having obeyed.
 
+import { untrusted } from "./ai";
+
 export interface DigestStory { title: string; source: string; link: string }
 export interface DigestLine { text: string; cites: number[] }
 export interface Digest { lines: DigestLine[]; dropped: number }
 
 export const digestPrompt = (stories: DigestStory[]): string =>
-  `HEADLINES (USE ONLY THESE):\n${stories.map((s, i) => `[${i + 1}] ${s.title} (${s.source})`).join("\n")}\nTASK: UP TO 5 LINES, ONE CLAIM EACH, EACH ENDING WITH ITS STORY NUMBER IN SQUARE BRACKETS.`;
+  `HEADLINES (USE ONLY THESE):\n${untrusted("HEADLINES", stories.map((s, i) => `[${i + 1}] ${s.title.replace(/\s+/g, " ")} (${s.source})`).join("\n"))}\nTASK: UP TO 5 LINES, ONE CLAIM EACH, EACH ENDING WITH ITS STORY NUMBER IN SQUARE BRACKETS.`;
 
 const figures = (s: string): string[] => (s.replace(/(\d),(?=\d)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? []).map((x) => String(Number(x)));
 

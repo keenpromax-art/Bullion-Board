@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, use, useEffect, useRef, useState } from "react";
 import { DEFAULT_TICKER } from "@/lib/watchlist";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MODULE_MAP, NEXUS_CHAT_URL, resolveFuncId } from "@/lib/modules";
+import { BOARD_IDS, MODULE_MAP, NEXUS_CHAT_URL, resolveFuncId } from "@/lib/modules";
 import { normalizeTicker, fmtINR, fmtPct, fmtNum } from "@/lib/utils";
 import { funcCode } from "@/lib/terminal";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
@@ -30,8 +30,9 @@ import { LineChart, BarChart, AreaChart, HBars, Histogram, Donut, EquityDrawdown
 import OptionsStrategyDesk from "@/components/OptionsStrategyDesk";
 import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { buildDailyPlan } from "@/lib/deskplan";
-import BoardDesk, { BOARD_IDS } from "@/components/BoardDesks";
-import FixedIncomeDesk, { FI_IDS } from "@/components/fi/FixedIncomeDesk";
+import BoardDesk from "@/components/BoardDesks";
+import FixedIncomeDesk from "@/components/fi/FixedIncomeDesk";
+import { FI_IDS } from "@/lib/fi/desks";
 
 const NEWS_FEED: Record<string, string> = {
   "34": "company", "37": "company", "44": "finshots",
@@ -142,10 +143,10 @@ function usePoliModeParam(): PoliMode {
   return (POLI_MODES as readonly string[]).includes(raw) ? (raw as PoliMode) : "REGIME";
 }
 
-export default function ModulePage({ params }: { params: { id: string } }) {
+export default function ModulePage({ params }: { params: Promise<{ id: string }> }) {
   return (
     <Suspense fallback={<main className="container"><p className="muted">LOADING DESK…</p></main>}>
-      <Inner id={params.id} />
+      <Inner id={use(params).id} />
     </Suspense>
   );
 }
@@ -253,7 +254,7 @@ function Inner({ id }: { id: string }) {
           <p className="p-head">Global Macro Dashboard — {code} &lt;GO&gt; · hosted desk</p>
           <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
             FRED BOARDS + ECMX MATRIX + ECFC FORECASTS + ECO CALENDAR ·{" "}
-            <a href="/macro">OPEN FULL →</a>
+            <a href="/macro" style={{ textDecoration: "underline" }}>OPEN FULL →</a>
           </div>
           <iframe
             src="/macro"

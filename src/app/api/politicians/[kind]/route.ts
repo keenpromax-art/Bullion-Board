@@ -57,8 +57,8 @@ function isoOrNull(v: string | null, fallback: string): string {
   return v && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : fallback;
 }
 
-export async function GET(req: NextRequest, ctx: { params: { kind: string } }) {
-  const kind = (ctx.params.kind || "").toLowerCase();
+export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
+  const kind = ((await ctx.params).kind || "").toLowerCase();
   const sp = req.nextUrl.searchParams;
 
   // ------------------------------------------------------------- sources

@@ -83,7 +83,7 @@ export default function Markets() {
     router.push(`/s/${encodeURIComponent(sym)}`);
   };
 
-  const loading = market.loading && breadth.loading;
+  const loading = market.loading && !market.data;
   const failed = !!market.error && !!breadth.error;
 
   return (
@@ -111,9 +111,9 @@ export default function Markets() {
       {!loading && !indices.length && !market.error ? <EmptyState title="NO INDEX TAPE" /> : null}
 
       <H right={<Link href="/d/107" style={{ fontSize: 10 }}>FULL BOARD →</Link>}>BREADTH</H>
-      {breadth.loading ? (
+      {breadth.loading && !breadth.data ? (
         <Skeleton rows={2} height={64} />
-      ) : breadth.error ? (
+      ) : breadth.error && !breadth.data ? (
         <ErrorState what="BREADTH SCAN" retry={breadth.refresh} detail={breadth.error} />
       ) : breadth.data ? (
         <div className="dx-card">
@@ -151,7 +151,7 @@ export default function Markets() {
           </div>
           <div className="dx-note">
             {flows.error ? "FLOW TAPE OFF. " : ""}FLOWS ARE NET ₹ CR FROM NSDL AND SEBI; SEBI CAN RUN DAYS BEHIND. NO FREE FEED GIVES
-            ALL-DII CASH. <Link href="/d/140">FLOWS DESK →</Link>{" "}
+            ALL-DII CASH. <Link href="/d/140" style={{ textDecoration: "underline" }}>FLOWS DESK →</Link>{" "}
             SCANNED {breadth.data.count}/{breadth.data.universe} OF THE NIFTY-50 PROXY.
           </div>
         </div>
@@ -163,7 +163,7 @@ export default function Markets() {
       <H>MOVERS</H>
       <Pills items={MOVER_TABS} value={tab} onChange={setTab} ariaLabel="Mover filter" />
       <div className="dx-list" style={{ marginTop: 8 }}>
-        {breadth.loading ? (
+        {breadth.loading && !breadth.data ? (
           <Skeleton rows={4} height={52} />
         ) : movers.length ? (
           movers.map((r) => (

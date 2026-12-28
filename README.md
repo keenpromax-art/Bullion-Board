@@ -4,7 +4,7 @@ A Bloomberg-style web terminal for Indian equities: a multi-panel quant
 workspace with **86 analytics desks** covering technicals, fundamentals,
 options, risk, ML, screeners, macro, news and AI analysis — plus an embedded
 **CFA study app** — all on free data, no API keys required to start.
-Built with Next.js 14 + React 18 + TypeScript. Vercel-ready.
+Built with Next.js 15 + React 19 + TypeScript. Vercel-ready.
 
 > **New here?** Start with [60-second quickstart](#60-second-quickstart),
 > then follow the [guided tour](#your-first-5-minutes). Everything below
@@ -265,7 +265,7 @@ RL agent, signal swarm, strategy tournament + arena
   India (CPI, call rate, 10Y, INR, GDP) and global (crude, gold, dollar
   index, FX). 9-country matrix with date stepping, ECFC forecasts with
   country selector, ECO calendar with priors/actuals + CSV, FRED search
-  to pin any series (needs free FRED key in `SET`). The terminal mini
+  to pin any series. Needs the reader's own free FRED key (`SET`). The terminal mini
   keeps `FULL MACRO DESK →` at its top.
 - **Option chain (`F6` / `/ochain`)** — live NSE chain with PCR, max pain,
   Greeks and signal; `FULL OPTION CHAIN →` sits at the panel top.
@@ -333,13 +333,19 @@ with topic browser, PDF reader, tutoring chat with study modes, notes.
 
 ## Data, keys & privacy
 
-- **Market data:** Yahoo Finance (no key). **Macro:** FRED keyless feeds;
-  a free FRED key (in `SET` → macro) unlocks official titles + series
-  search. **AI:** OpenRouter key (in `SET` → AI).
-- **Nothing is stored server-side.** Watchlists, portfolios, notes,
+- **Market data:** Yahoo Finance (no key). **Macro:** FRED, with
+  each reader's own free key (in `SET` → macro). FRED's terms forbid storing
+  its data, so nothing from it is cached on the server. **AI:** OpenRouter key (in `SET` → AI).
+- **No accounts and no database.** Watchlists, portfolios, notes,
   workspaces, desktops and prefs live in browser localStorage —
   `SET` → backup exports/imports everything (optionally with keys) to
-  move devices.
+  move devices. `SET` → delete removes it all from the device.
+- **Profiles.** People who share a device can each have a profile, with their
+  own data and keys and an optional PIN (`/settings` → Profiles). A PIN hides the
+  screens. It does not encrypt the data and is not a secure login.
+- **What the server sees:** requests are logged without their query text. AI
+  questions go to OpenRouter. Error reports carry no saved data. Page counts are
+  sent only after you agree. The full list is on `/privacy`.
 
 ---
 
@@ -358,12 +364,17 @@ npm run build
 npm run start -- --port 3001
 ```
 
-Typecheck / build (same as Vercel):
+### Checks
 
-```bash
-npm run typecheck
-npm run build
-```
+| Command | What it covers |
+|---|---|
+| `npm run typecheck`, `npm run lint` | Types and common mistakes |
+| `npm test` | Unit, regression, security and fixed-income maths tests |
+| `npm run build`, then `npm run e2e` | Smoke, accessibility, phone and tablet sizes, slow 3G |
+| `npm run evals` | Live AI checks: hidden instructions, invented numbers. Needs the app running and an AI key |
+| `npm run scan:secrets`, `npm audit` | Leaked keys and unsafe packages |
+
+GitHub runs all but the evals on every push (`.github/workflows/ci.yml`).
 
 ### Env vars (optional, all have sane defaults)
 
@@ -371,7 +382,11 @@ npm run build
 |---|---|
 | `OPENROUTER_API_KEY` | AI chat/analyst server fallback (`/settings` key wins) |
 | `OPENROUTER_MODEL` | Default model |
-| `FRED_API_KEY` | Macro series search titles/units (values flow keyless) |
+| `NEXT_PUBLIC_SITE_URL` | Public address, for the sitemap and share pictures |
+| `NEXT_PUBLIC_CONTACT_EMAIL` | Shown on the privacy and terms pages |
+| `NEXT_PUBLIC_VERCEL_ANALYTICS` | `1` loads Vercel analytics after consent |
+| `SENTRY_DSN`, `ALERT_WEBHOOK_URL` | Error tracking and Slack or Discord alerts |
+| `LIVE_LINK_KEY` | Opens the Excel live links on a hosted copy |
 
 Never commit `.env.local` — set these in the Vercel dashboard instead.
 
@@ -379,11 +394,14 @@ Never commit `.env.local` — set these in the Vercel dashboard instead.
 
 ## Deploy
 
+Rollback, alerts, staging, domain, spend caps and key rotation are in
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
+
 ### Push to GitHub
 
 ```bash
 git init
-git add package.json package-lock.json tsconfig.json next.config.js vercel.json next-env.d.ts .gitignore src README.md PORTING.md DESIGN.md
+git add .    # .gitignore keeps .env files out
 git commit -m "Bullion Board — NSE quant terminal"
 git branch -M main
 git remote add origin https://github.com/<you>/<repo>.git
@@ -421,7 +439,11 @@ git push -u origin main
 - `GET /api/live/quotes?symbols=…`, `/api/live/screen?…` — CSV (or `&format=json`) for Excel
   Power Query. Answers only on this computer unless `LIVE_LINK_KEY` is set and sent as `&key=`.
   Check the data sources' terms before you put it on a public host.
+- `GET /api/health`, `/api/health?deep=1` — is the app up, and is the price feed answering
 - `POST /api/ai/chat` — `{ messages, model, apiKey }` → `{ text }` (streams with `stream: true`)
+
+Every route is rate limited per visitor (`src/middleware.ts`, `src/lib/rateLimit.ts`).
+A free FRED key travels in the `x-fred-key` header, never in the address.
 
 Layout:
 
@@ -454,4 +476,4 @@ terminal. Same data, same `/api` routes, different chrome:
   `.dx`, so the desktop skin in `globals.css` is never touched).
 - **Spec**: `SPEC.md` — routes, screens, gestures and data contracts.
 
-Gates are unchanged: `npm run typecheck` + `npm run build`.
+Gates are the same as the terminal's: see [Checks](#checks).

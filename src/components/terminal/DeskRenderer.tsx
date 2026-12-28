@@ -1,45 +1,89 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MODULE_MAP, MODULES, NEXUS_CHAT_URL, resolveFuncId } from "@/lib/modules";
+import { useEffect, useRef, useState } from "react";
+import { BOARD_IDS, MODULE_MAP, MODULES, NEXUS_CHAT_URL, resolveFuncId, SYMBOL_LESS } from "@/lib/modules";
 import { funcCode } from "@/lib/terminal";
-import { DEFAULT_TARGET_KEY } from "@/lib/opening";
 import { store } from "@/lib/store";
-import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
+import { fredFetch } from "@/lib/fredClient";
+import { FredKeyForm, FredNotice } from "@/components/FredKey";
 import { fmtINR, fmtPct, fmtNum } from "@/lib/utils";
 import FunctionDirectory from "@/components/FunctionDirectory";
 import DeskOutput, { DeskError, ResolutionNote, toDeskErr } from "@/components/DeskOutput";
-import { NewsDesk, MarketDesk, ScreenerDesk, BacktestDesk, PolyDesk, CompanyDesk } from "@/components/ModuleDesks";
-import { SectorDesk } from "@/components/SectorDesks";
-import { StatementsTerminal } from "@/components/StatementsTerminal";
-import { RiskTerminal } from "@/components/RiskTerminal";
-import { CompanyStrip, FundaTables, DCFDesk, LBODesk, FundaMenu, StmtChartsDesk, DupontDesk, ForensicDesk, AnalyzerDesk, HistoryDesk, LinkerDesk } from "@/components/FundaDesks";
-import { VolTerm, MLDossier, FactorDesk, DayDesk, MertonDesk, RollingRiskDesk, ForecastDesk, ArimaLstmDesk, VolFrameworkDesk, GarchDesk, AdvGreeksDesk, StockGreeksDesk } from "@/components/QuantDesks";
-import { WikiDesk, BibleDesk, LinkDesk, AIDesk } from "@/components/ReaderDesks";
-import { FilingsDesk } from "@/components/FilingDesks";
-import { PoliDesk } from "@/components/PoliDesks";
-import { PairDesk } from "@/components/PairTerminal";
-import { DVDesk, OwnDesk } from "@/components/DivOwnDesks";
-import { ANRDesk, CastDesk } from "@/components/CapitalDesks";
-import { ChartDesk, FrontierPanel, NetPanel, ChartPanels, ReturnsDesk } from "@/components/ChartDesks";
-import {
-  DeskLive, captureSlot, readCaptureLog,
-} from "@/components/OpeningDesk";
 import { Histogram, EquityDrawdown } from "@/components/charts";
-import { WatchPanel, StratMini, FundaMini, AIMini } from "./MiniDesks";
-import OptionsStrategyDesk from "@/components/OptionsStrategyDesk";
 import DeskPlanPanel from "@/components/DeskPlanPanel";
 import { buildDailyPlan } from "@/lib/deskplan";
-import { CalcDesks } from "@/components/CalcDesks";
-import { SeasonDesks } from "@/components/SeasonDesks";
-import { DividendCaptureDesk } from "@/components/DividendCaptureDesk";
-import { BookReader } from "@/components/BookDesks";
-import { NbSeasonDesk, NbSmaDesk, NbCorrDesk, NbOptDesk, NbMoversDesk, NbVolDesk, NbSectorDesk, NbIpoDesk, NbTerminalDesk } from "@/components/NotebookDesks";
-import { NotesMini } from "@/components/NotesDesk";
-import SettingsDesk from "./SettingsDesk";
 import { analyseChain, calcSuggestion, expiryToDays } from "@/lib/ochain";
-import BoardDesk, { BOARD_IDS } from "@/components/BoardDesks";
-import FixedIncomeDesk, { FI_IDS } from "@/components/fi/FixedIncomeDesk";
+import { lazyDesk } from "@/components/lazyDesk";
+import { FI_IDS } from "@/lib/fi/desks";
+
+const NewsDesk = lazyDesk(() => import("@/components/ModuleDesks").then((m) => m.NewsDesk));
+const MarketDesk = lazyDesk(() => import("@/components/ModuleDesks").then((m) => m.MarketDesk));
+const ScreenerDesk = lazyDesk(() => import("@/components/ModuleDesks").then((m) => m.ScreenerDesk));
+const BacktestDesk = lazyDesk(() => import("@/components/ModuleDesks").then((m) => m.BacktestDesk));
+const PolyDesk = lazyDesk(() => import("@/components/ModuleDesks").then((m) => m.PolyDesk));
+const CompanyDesk = lazyDesk(() => import("@/components/ModuleDesks").then((m) => m.CompanyDesk));
+const SectorDesk = lazyDesk(() => import("@/components/SectorDesks").then((m) => m.SectorDesk));
+const StatementsTerminal = lazyDesk(() => import("@/components/StatementsTerminal").then((m) => m.StatementsTerminal));
+const RiskTerminal = lazyDesk(() => import("@/components/RiskTerminal").then((m) => m.RiskTerminal));
+const CompanyStrip = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.CompanyStrip));
+const DCFDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.DCFDesk));
+const LBODesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.LBODesk));
+const FundaMenu = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.FundaMenu));
+const StmtChartsDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.StmtChartsDesk));
+const DupontDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.DupontDesk));
+const ForensicDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.ForensicDesk));
+const AnalyzerDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.AnalyzerDesk));
+const HistoryDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.HistoryDesk));
+const LinkerDesk = lazyDesk(() => import("@/components/FundaDesks").then((m) => m.LinkerDesk));
+const FactorDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.FactorDesk));
+const DayDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.DayDesk));
+const MertonDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.MertonDesk));
+const RollingRiskDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.RollingRiskDesk));
+const ForecastDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.ForecastDesk));
+const ArimaLstmDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.ArimaLstmDesk));
+const VolFrameworkDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.VolFrameworkDesk));
+const GarchDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.GarchDesk));
+const AdvGreeksDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.AdvGreeksDesk));
+const StockGreeksDesk = lazyDesk(() => import("@/components/QuantDesks").then((m) => m.StockGreeksDesk));
+const WikiDesk = lazyDesk(() => import("@/components/ReaderDesks").then((m) => m.WikiDesk));
+const BibleDesk = lazyDesk(() => import("@/components/ReaderDesks").then((m) => m.BibleDesk));
+const LinkDesk = lazyDesk(() => import("@/components/ReaderDesks").then((m) => m.LinkDesk));
+const AIDesk = lazyDesk(() => import("@/components/ReaderDesks").then((m) => m.AIDesk));
+const FilingsDesk = lazyDesk(() => import("@/components/FilingDesks").then((m) => m.FilingsDesk));
+const PoliDesk = lazyDesk(() => import("@/components/PoliDesks").then((m) => m.PoliDesk));
+const PairDesk = lazyDesk(() => import("@/components/PairTerminal").then((m) => m.PairDesk));
+const DVDesk = lazyDesk(() => import("@/components/DivOwnDesks").then((m) => m.DVDesk));
+const OwnDesk = lazyDesk(() => import("@/components/DivOwnDesks").then((m) => m.OwnDesk));
+const ANRDesk = lazyDesk(() => import("@/components/CapitalDesks").then((m) => m.ANRDesk));
+const CastDesk = lazyDesk(() => import("@/components/CapitalDesks").then((m) => m.CastDesk));
+const ChartDesk = lazyDesk(() => import("@/components/ChartDesks").then((m) => m.ChartDesk));
+const FrontierPanel = lazyDesk(() => import("@/components/ChartDesks").then((m) => m.FrontierPanel));
+const NetPanel = lazyDesk(() => import("@/components/ChartDesks").then((m) => m.NetPanel));
+const ChartPanels = lazyDesk(() => import("@/components/ChartDesks").then((m) => m.ChartPanels));
+const ReturnsDesk = lazyDesk(() => import("@/components/ChartDesks").then((m) => m.ReturnsDesk));
+const OpeningMini = lazyDesk(() => import("@/components/OpeningDesk").then((m) => m.OpeningMini));
+const WatchPanel = lazyDesk(() => import("./MiniDesks").then((m) => m.WatchPanel));
+const StratMini = lazyDesk(() => import("./MiniDesks").then((m) => m.StratMini));
+const FundaMini = lazyDesk(() => import("./MiniDesks").then((m) => m.FundaMini));
+const AIMini = lazyDesk(() => import("./MiniDesks").then((m) => m.AIMini));
+const OptionsStrategyDesk = lazyDesk(() => import("@/components/OptionsStrategyDesk").then((m) => m.default));
+const CalcDesks = lazyDesk(() => import("@/components/CalcDesks").then((m) => m.CalcDesks));
+const SeasonDesks = lazyDesk(() => import("@/components/SeasonDesks").then((m) => m.SeasonDesks));
+const DividendCaptureDesk = lazyDesk(() => import("@/components/DividendCaptureDesk").then((m) => m.DividendCaptureDesk));
+const BookReader = lazyDesk(() => import("@/components/BookDesks").then((m) => m.BookReader));
+const NbSeasonDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbSeasonDesk));
+const NbSmaDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbSmaDesk));
+const NbCorrDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbCorrDesk));
+const NbOptDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbOptDesk));
+const NbMoversDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbMoversDesk));
+const NbVolDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbVolDesk));
+const NbSectorDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbSectorDesk));
+const NbIpoDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbIpoDesk));
+const NbTerminalDesk = lazyDesk(() => import("@/components/NotebookDesks").then((m) => m.NbTerminalDesk));
+const NotesMini = lazyDesk(() => import("@/components/NotesDesk").then((m) => m.NotesMini));
+const SettingsDesk = lazyDesk(() => import("./SettingsDesk").then((m) => m.default));
+const BoardDesk = lazyDesk(() => import("@/components/BoardDesks").then((m) => m.default));
+const FixedIncomeDesk = lazyDesk(() => import("@/components/fi/FixedIncomeDesk").then((m) => m.default));
 
 // Central desk dispatcher for Panel.tsx. Renders the SAME desk components
 // as /module/[id] but without page chrome (no CommandBar/StatusBar, no
@@ -58,24 +102,6 @@ const BACKTEST_CFG: Record<string, { strat: string; title: string }> = {
   "68": { strat: "ma", title: "STRATEGY TESTER" },
 };
 const MARKET_IDS = new Set(["53"]);
-
-// Desks where a ticker is meaningless: news wires, market/macro boards,
-// screeners, readers, portfolio-style tools. Panels and headers hide the
-// symbol chrome for these (data flow untouched — symbol stays in spec).
-export const SYMBOL_LESS = new Set([
-  "38", "41", "44", "45", "46", "47", "49", "51", "53",
-  "65", "67", "72", "73", "75",
-  "101", "102", "104", "107", "108", "109", "110", "111",
-  "114", "115", "SET", "116",
-  // Notebook-port universe scans: ticker is meaningless (universe pill inside).
-  "76", "77", "78", "79", "80", "82", "83", "84",
-  // 118 POLD — the subject is a person and a public register, not a security.
-  "118",
-  // 120–132 FIXED INCOME — bonds are addressed by ISIN, not an equity ticker.
-  "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "132",
-  // Boards that cover a list or a whole market.
-  "133", "135", "136", "137", "138", "139", "140", "141",
-]);
 
 function DeskHead({ funcId, symbol }: { funcId: string; symbol: string }) {
   const mod = MODULE_MAP[funcId];
@@ -219,21 +245,23 @@ function MacroMini() {
   const [err, setErr] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [asof, setAsof] = useState("");
+  const [needKey, setNeedKey] = useState(false);
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let alive = true;
+    const stop = new AbortController();
     setLoading(true); setErr("");
     let url = "/api/macro?groups=INDIA,GLOBAL";
     try {
-      const fk = store.getFredKey();
       const extra = store.getMacroExtra();
       const qs = new URLSearchParams();
       qs.set("groups", "INDIA,GLOBAL");
-      if (fk) qs.set("fkey", fk);
       if (extra.length) qs.set("extra", extra.join(","));
       const s = qs.toString();
       if (s) url = `/api/macro?${s}`;
-    } catch { /* keyless */ }
-    fetch(url).then((r) => r.json()).then((j) => {
+    } catch { /* no pinned series */ }
+    if (!store.getFredKey()) { setNeedKey(true); setLoading(false); }
+    else fredFetch(url, { signal: stop.signal }).then((j) => {
       if (!alive) return;
       const all = (j.rows ?? []).filter((r: any) => r.ok);
       // Terminal starter panel is India-first: India + global only,
@@ -251,8 +279,8 @@ function MacroMini() {
       const bySym = new Map((j.rows ?? []).filter((r: any) => r.ok).map((r: any) => [r.sym, r]));
       setMkt(want.map((s) => bySym.get(s)).filter(Boolean));
     }).catch(() => {});
-    return () => { alive = false; };
-  }, []);
+    return () => { alive = false; stop.abort(); };
+  }, [nonce]);
   let lastGroup = "";
   const liveCount = rows.length + mkt.length;
   return (
@@ -263,7 +291,8 @@ function MacroMini() {
       </div>
       {loading && rows.length === 0 && <p className="muted">PULLING MACRO…</p>}
       {err && <p className="neg">ERR: {err}</p>}
-      {!loading && !err && rows.length === 0 && <p className="muted">NO MACRO ROWS — RETRY.</p>}
+      {needKey && <FredKeyForm onSaved={() => { setNeedKey(false); setNonce((n) => n + 1); }} />}
+      {!loading && !err && !needKey && rows.length === 0 && <p className="muted">NO MACRO ROWS — RETRY.</p>}
       {rows.map((r: any) => {
         const showGroup = r.group !== lastGroup;
         lastGroup = r.group;
@@ -298,6 +327,7 @@ function MacroMini() {
           </div>
         );
       })}
+      {rows.length > 0 && <FredNotice />}
       <p className="p-head" style={{ margin: "8px 0 2px 0" }}>GLOBAL MARKETS · LIVE</p>
       {mkt.length === 0 && <p className="faint" style={{ fontSize: 10.5, margin: "0 0 4px 0" }}>PULLING LIVE TAPE…</p>}
       {mkt.map((m: any) => {
@@ -348,95 +378,6 @@ function NexusDesk() {
   );
 }
 
-function OpeningMini({ symbol }: { symbol: string }) {
-  const [snap, setSnap] = useState<any>(null);
-  const [board, setBoard] = useState<any>(null);
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [market, setMarket] = useState<string>(DEFAULT_TARGET_KEY);
-  const [logRows, setLogRows] = useState<any[]>([]);
-  const [logNote, setLogNote] = useState("");
-
-  const pull = useCallback(async (key: string) => {
-    setBusy(true);
-    setErr("");
-    try {
-      const r = await fetch(`/api/opening?market=${encodeURIComponent(key)}`);
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || "snapshot failed");
-      setSnap(j);
-    } catch (e: any) {
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const pullBoard = useCallback(async () => {
-    try {
-      const r = await fetch("/api/opening/board");
-      const j = await r.json();
-      if (r.ok) setBoard(j);
-    } catch {
-      /* the rail simply stays empty; the desk is unaffected */
-    }
-  }, []);
-
-  useEffect(() => {
-    const k = store.getOpeningMarket();
-    setMarket(k);
-    setLogRows(readCaptureLog());
-    pull(k);
-    pullBoard();
-  }, [pull, pullBoard]);
-
-  function pickMarket(key: string) {
-    if (key === market) return;
-    store.setOpeningMarket(key);
-    setSnap(null);
-    setMarket(key);
-    pull(key);
-  }
-
-  function logSlot() {
-    if (!snap) return;
-    const n = captureSlot(snap);
-    setLogNote(n < 0 ? "LOG FAILED — STORAGE REFUSED" : `LOGGED ${snap.currentSlot ?? "—"} → ${snap.predict?.verdict ?? "—"}`);
-    if (n >= 0) setLogRows(readCaptureLog());
-    window.setTimeout(() => setLogNote(""), 6000);
-  }
-
-  const stale = !!snap && snap.market?.key !== market;
-
-  return (
-    <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
-      <div className="toolbar">
-        <span className="fn-tag">109 · FNC PRE</span>
-        <a
-          href={`/opening?symbol=${encodeURIComponent(symbol)}`}
-          style={{ fontSize: 12, marginLeft: "auto", whiteSpace: "nowrap" }}
-        >
-          OPEN FULL ↗
-        </a>
-      </div>
-      {logNote && <p className="faint" style={{ fontSize: 10.5, margin: 0 }}>{logNote}</p>}
-      <DeskLive
-        snap={stale ? null : snap}
-        board={board}
-        market={market}
-        onMarket={pickMarket}
-        density="compact"
-        loading={busy}
-        error={err}
-        busy={busy}
-        onRefresh={() => { pull(market); pullBoard(); }}
-        onRetry={() => pull(market)}
-        onLog={logSlot}
-        logRows={logRows}
-      />
-    </div>
-  );
-}
 function GenericDeskContent({ id, symbol }: { id: string; symbol: string }) {
   const mod = MODULE_MAP[id];
   const code = funcCode(id);
@@ -477,6 +418,7 @@ function GenericDeskContent({ id, symbol }: { id: string; symbol: string }) {
   async function askAI() {
     setAiLoading(true); setAiOut("");
     try {
+      const { chatComplete, aiSystem, NO_INVENT } = await import("@/lib/ai");
       const txt = await chatComplete([
         { role: "system", content: aiSystem.genericDesk(code, mod?.label ?? code) },
         { role: "user", content: `SEC ${symbol} PX ${data?.price ?? "?"} CHG% ${liveChg?.toFixed?.(2) ?? "?"} RSI14 ${ind.rsi ?? "?"} MACD_HIST ${ind.macdHist ?? "?"} ADX ${ind.adx ?? "?"} SHARPE ${risk.sharpe ?? "?"} MAXDD% ${risk?.maxDD?.pct ?? "?"}. SIGNAL ${String(data?.extra?.signal ?? "?")}. TASK: VERDICT + EVIDENCE + 3 RISKS + INVALIDATION. ${NO_INVENT}` },

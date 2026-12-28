@@ -5,8 +5,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { aiSystem, chatComplete } from "@/lib/ai";
-import { checkDigest, digestPrompt, type Digest, type DigestStory } from "@/lib/digest";
+import type { Digest, DigestStory } from "@/lib/digest";
 import { store } from "@/lib/store";
 import { mySymbols } from "@/lib/useCalendar";
 import { useApiPoll } from "../lib/quotes";
@@ -50,6 +49,7 @@ export default function Wire() {
     const stories = rows.slice(0, 15);
     setAi({ busy: true, err: "", digest: null });
     try {
+      const [{ aiSystem, chatComplete }, { checkDigest, digestPrompt }] = await Promise.all([import("@/lib/ai"), import("@/lib/digest")]);
       const txt = await chatComplete(
         [{ role: "system", content: aiSystem.wireBrief() }, { role: "user", content: digestPrompt(stories) }],
         { apiKey: store.getORKey(), model: store.getORModel() }

@@ -109,6 +109,12 @@ as instant. Uppercase micro-headers, square panels, tabular numerals everywhere.
 - Command bar collapses to prompt + input; clock hidden <640px
 - Terminal workspace <1024px: force single-column stack (tiling presets collapse to 1-up); panels lose native resize; workbar hint hidden
 - Terminal workspace <640px: command line shows prompt + input + GO only (clock/feed/focus-tag hidden); ticker tape shortens to 40s loop; function-key bar becomes horizontal scroll strip; panel close/max icons keep 40px hit areas
+- Supported widths: 320px to 2560px. The page itself never scrolls sideways; a wide table scrolls in its own box
+- ≥1800px: desk pages widen to 92vw, capped at 1880px
+- <1024px: each stacked workspace tile is 280–640px tall and the stack scrolls; status-bar pop-ups anchor to the screen
+- ≤640px: desk-page command bar takes two rows (brand and actions, then the command field)
+- Touch: controls are at least 36px tall (44px in Droid)
+- A plot with text or dots in a fixed viewBox uses `PlotSvg`, so lettering keeps its size at every width
 
 ## 8. Agent Prompt Guide
 - "Bloomberg terminal: bg #030304, panel #0c0c0e, amber #ffa028 functions, yellow #ffb000 securities, IBM Plex Mono, 3px radius, dense uppercase grids."
@@ -126,5 +132,5 @@ as instant. Uppercase micro-headers, square panels, tabular numerals everywhere.
 - First run: fresh browsers (no saved shell, tour never dismissed — key `bb.tour.seen.v1`) get a 7-step guided tour over the starter dashboard — command line, tape, panels, F-keys, status bar, dashboard — with an amber spotlight ring per step; SKIP/←/→/Esc supported, `? TOUR` in the status bar replays it anytime.
 - Keyboard: single app-level listener; never hijacks typing inside inputs/textareas except command-line keys. Every control keyboard-operable with visible amber focus rings.
 - Deep links (`/module/[id]`, `/ochain`, `/macro`, `/notes`, `/settings`) keep resolving; each shows `OPEN IN WORKSPACE ▸` + `TERMINAL ▦` and shares the same `DeskRenderer` used by `Panel` — no forked desk logic. Function-directory rows open desks directly (no per-row task submenu).
-- Boards 133–141 (`CAL` `XPRT` `SCRN` `RISK` `MON` `FXCM` `FUND` `FLOW` `SRC`) follow the desk anatomy with six stat cells. Signed money is green or red; fund and index names stay security-yellow only where they open something. Export buttons sit at the head of the table they export, and the file carries source and fetch time.
+- Boards 133–142 (`CAL` `XPRT` `SCRN` `RISK` `MON` `FXCM` `FUND` `FLOW` `SRC` `FOP`) follow the desk anatomy with six stat cells. Signed money is green or red; fund and index names stay security-yellow only where they open something. Export buttons sit at the head of the table they export, and the file carries source and fetch time.
 - Homage framing: independent visual/functional homage; no Bloomberg trademarks, logo, or wordmark anywhere; footer/about copy states non-affiliation.

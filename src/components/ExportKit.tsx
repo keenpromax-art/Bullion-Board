@@ -6,16 +6,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { exportChart, exportTables, headingOf, readTable, type ExportFormat, type ExportTable } from "@/lib/export";
-import { deskRoutes, deskSource, installFetchLog, lastOk } from "@/lib/provenance";
-
-// At module load, not in an effect: child effects run first and would fetch
-// before the wrapper exists.
-installFetchLog();
-
-/** Mounted in the root layout so the fetch log is live on every route. */
-export function FetchLogger() {
-  return null;
-}
+import { deskRoutes, deskSource, lastOk } from "@/lib/provenance";
 
 function useFlash(): [string, (s: string) => void] {
   const [msg, setMsg] = useState("");

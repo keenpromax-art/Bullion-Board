@@ -4,8 +4,11 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
 import OpenInWorkspace from "@/components/terminal/OpenInWorkspace";
 import { store } from "@/lib/store";
+import { fredFetch } from "@/lib/fredClient";
+import { FredKeyForm, FredNotice } from "@/components/FredKey";
 import { ExportButton } from "@/components/ExportKit";
 import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
+import PlotSvg from "@/components/PlotSvg";
 
 interface MRow {
   id: string; label: string; group: string; unit: string;
@@ -29,6 +32,13 @@ const CADENCE: Array<[string, string, string]> = [
   ["FOMC DECISION", "8× YEARLY", "STATEMENT + DOTS > VOTE"],
   ["RBI MPC", "6× YEARLY", "REPO + STANCE"],
 ];
+
+const WAITING = "FRED ALLOWS 120 REQUESTS A MINUTE FOR EACH KEY. LOADING THE REST WITHIN A MINUTE";
+
+function FredError({ err }: { err: string }) {
+  if (err === WAITING) return <p className="muted">{err}…</p>;
+  return <p className="neg">ERR: {err}{/FRED key/i.test(err) && <> · <a href="/settings" style={{ textDecoration: "underline" }}>OPEN SETTINGS ↗</a></>}</p>;
+}
 
 function nextNFP(): string {
   const now = new Date();
@@ -128,17 +138,13 @@ function EcoCalendar() {
 
   useEffect(() => {
     let alive = true;
+    const stop = new AbortController();
     setLoading(true); setErr("");
-    const fk = store.getFredKey();
-    fetch(`/api/macro/calendar${fk ? `?fkey=${encodeURIComponent(fk)}` : ""}`)
-      .then(async (r) => {
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "calendar failed");
-        if (alive) { setUp(j.upcoming ?? []); setRec(j.recent ?? []); }
-      })
+    fredFetch("/api/macro/calendar", { signal: stop.signal, onWait: () => setErr(WAITING) })
+      .then((j) => { setErr(""); setUp(j.upcoming ?? []); setRec(j.recent ?? []); })
       .catch((e) => { if (alive) setErr(e.message); })
       .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    return () => { alive = false; stop.abort(); };
   }, []);
 
   const groups = ["ALL", ...Array.from(new Set([...up, ...rec].map((r) => r.group)))];
@@ -233,7 +239,7 @@ function EcoCalendar() {
         <button className={`pill${showExplain ? " active" : ""}`} onClick={() => setShowExplain(!showExplain)}>{showExplain ? "EXPLAIN ● ON" : "EXPLAIN OFF"}</button>
       </div>
       {loading && <p className="muted">PULLING RELEASE SCHEDULE…</p>}
-      {err && <p className="neg">ERR: {err} — {err.includes("FRED key") ? <a href="/settings">SET KEY IN SETTINGS ↗</a> : "RETRY"}</p>}
+      {err && <FredError err={err} />}
       {!loading && !err && upF.length === 0 && recF.length === 0 && <p className="muted">NO EVENTS FOR THIS FILTER.</p>}
       {upF.length > 0 && (
         <>
@@ -289,16 +295,16 @@ function EcmxMatrix() {
 
   useEffect(() => {
     let alive = true;
+    const stop = new AbortController();
     setLoading(true); setErr("");
-    fetch(`/api/macro/matrix?asof=${asof}`)
-      .then(async (r) => {
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "matrix failed");
-        if (alive) setRows(j.rows ?? []);
-      })
-      .catch((e) => { if (alive) setErr(e.message); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    // Stepping through dates asks once, for the date the reader stops on.
+    const id = setTimeout(() => {
+      fredFetch(`/api/macro/matrix?asof=${asof}`, { signal: stop.signal, onWait: () => setErr(WAITING) })
+        .then((j) => { setErr(""); setRows(j.rows ?? []); })
+        .catch((e) => { if (alive) setErr(e.message); })
+        .finally(() => { if (alive) setLoading(false); });
+    }, 400);
+    return () => { alive = false; clearTimeout(id); stop.abort(); };
   }, [asof]);
 
   const extremes = (k: keyof MxRow) => {
@@ -341,7 +347,7 @@ function EcmxMatrix() {
         </div>
         {loading && <span className="muted">LOADING MATRIX…</span>}
       </div>
-      {err && <p className="neg">ERR: {err}</p>}
+      {err && <FredError err={err} />}
       {rows.length > 0 && (
         <div style={{ overflowX: "auto", marginTop: 8 }}>
           <table className="plain">
@@ -394,14 +400,12 @@ function EcfcForecasts() {
 
   useEffect(() => {
     let alive = true;
+    const stop = new AbortController();
     setLoading(true); setErr("");
-    const fk = store.getFredKey();
     const qs = new URLSearchParams({ country });
-    if (fk) qs.set("fkey", fk);
-    fetch(`/api/macro/forecasts?${qs.toString()}`)
-      .then(async (r) => {
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "forecasts failed");
+    fredFetch(`/api/macro/forecasts?${qs.toString()}`, { signal: stop.signal, onWait: () => setErr(WAITING) })
+      .then((j) => {
+        setErr("");
         if (alive) {
           setYears(j.histYears ?? []); setFwdYears(j.fwdYears ?? []);
           setRows(j.rows ?? []); setNote(j.fwdNote ?? "");
@@ -413,7 +417,7 @@ function EcfcForecasts() {
       })
       .catch((e) => { if (alive) setErr(e.message); })
       .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    return () => { alive = false; stop.abort(); };
   }, [country]);
 
   const showHist = years.slice(-8);
@@ -449,7 +453,7 @@ function EcfcForecasts() {
         </div>
         {loading && <span className="muted">PULLING HISTORY + SEP…</span>}
       </div>
-      {err && <p className="neg">ERR: {err}</p>}
+      {err && <FredError err={err} />}
       {rows.length > 0 && (
         <div style={{ overflowX: "auto" }}>
           <table className="plain">
@@ -484,7 +488,7 @@ function EcfcForecasts() {
       {row && allX.length > 1 && (
         <div style={{ marginTop: 10 }}>
           <p className="p-head">{row.label} — {row.unit}{fx.length > 0 ? " · solid = history · dashed = SEP" : ""}</p>
-          <svg
+          <PlotSvg
             viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block", cursor: "crosshair" }} preserveAspectRatio="none"
             onMouseMove={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
@@ -508,7 +512,7 @@ function EcfcForecasts() {
             )}
             <text x="4" y={H - 4} fontSize="9" fill="var(--faint)">{allX[0]}</text>
             <text x={W - 4} y={H - 4} fontSize="9" fill="var(--faint)" textAnchor="end">{allX[allX.length - 1]}F</text>
-          </svg>
+          </PlotSvg>
         </div>
       )}
       <p className="muted" style={{ fontSize: 11.5, marginBottom: 0 }}>{foot || "HIST = ANNUAL AVG OF FRED OBS (YOY WHERE MARKED)."}</p>
@@ -520,7 +524,8 @@ export default function MacroPage() {  const [rows, setRows] = useState<MRow[]>(
   const [total, setTotal] = useState(0);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
-  const [keyed, setKeyed] = useState(false);
+  // null until the browser has been asked, so the form does not flash.
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [sq, setSq] = useState("");
   const [sres, setSres] = useState<Array<{ id: string; title: string; units: string; frequency: string }>>([]);
   const [smsg, setSmsg] = useState("");
@@ -528,24 +533,17 @@ export default function MacroPage() {  const [rows, setRows] = useState<MRow[]>(
   function loadBoard() {
     setLoading(true); setErr("");
     const params = new URLSearchParams();
-    const fk = store.getFredKey();
-    if (fk) params.set("fkey", fk);
     const extra = store.getMacroExtra();
     if (extra.length) params.set("extra", extra.join(","));
     const qs = params.toString();
-    fetch(`/api/macro${qs ? `?${qs}` : ""}`)
-      .then(async (r) => {
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || "macro failed");
-        setRows(j.rows ?? []);
-        setTotal(j.of ?? 0);
-        setKeyed(!!j.keyed);
-      })
+    fredFetch(`/api/macro${qs ? `?${qs}` : ""}`, { onWait: () => setErr(WAITING) })
+      .then((j) => { setErr(""); setRows(j.rows ?? []); setTotal(j.of ?? 0); })
       .catch((e) => setErr(e.message))
       .finally(() => setLoading(false));
   }
 
-  useEffect(() => { loadBoard(); }, []);
+  useEffect(() => { setHasKey(!!store.getFredKey()); }, []);
+  useEffect(() => { if (hasKey) loadBoard(); }, [hasKey]);
 
   async function search() {
     const q = sq.trim();
@@ -554,11 +552,7 @@ export default function MacroPage() {  const [rows, setRows] = useState<MRow[]>(
     setSres([]);
     try {
       const params = new URLSearchParams({ q });
-      const fk = store.getFredKey();
-      if (fk) params.set("fkey", fk);
-      const r = await fetch(`/api/macro/search?${params.toString()}`);
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || "search failed");
+      const j = await fredFetch(`/api/macro/search?${params.toString()}`, { onWait: () => setSmsg(WAITING) });
       setSres(j.results ?? []);
       setSmsg(j.results?.length ? "" : "NO MATCHES — TRY FEWER WORDS.");
     } catch (e: any) {
@@ -589,20 +583,20 @@ export default function MacroPage() {  const [rows, setRows] = useState<MRow[]>(
           </div>
         </div>
         <div className="panel panel-glow">
-          <p className="p-head">Macro indicators — FRED feed · {rows.filter((r) => r.ok).length}/{total} live{keyed ? " · KEYED META" : ""}</p>
+          <p className="p-head">Macro indicators — FRED feed · {rows.filter((r) => r.ok).length}/{total} live</p>
           <p className="muted" style={{ fontSize: 12.5, margin: "0 0 4px 0" }}>
             MARKETS PRICE THE <span className="sec">SURPRISE VS CONSENSUS</span>, NOT THE LEVEL · NEXT NFP: <span className="sec">{nextNFP()}</span>
           </p>
-          <div className="toolbar" style={{ marginTop: 8 }}>
+          {hasKey && <div className="toolbar" style={{ marginTop: 8 }}>
             <input
               className="box" value={sq} onChange={(e) => setSq(e.target.value.toUpperCase())}
               onKeyDown={(e) => { if (e.key === "Enter") search(); }}
-              placeholder="FIND SERIES… (E.G. ISM PMI) + ENTER — NEEDS FRED KEY"
+              placeholder="FIND SERIES… (E.G. ISM PMI) + ENTER"
               style={{ flex: 2 }}
             />
             <button className="ghost" onClick={search}>SEARCH</button>
             {smsg && <span className="muted" style={{ fontSize: 12 }}>{smsg}</span>}
-          </div>
+          </div>}
           {sres.length > 0 && (
             <table className="plain" style={{ marginTop: 8 }}>
               <thead><tr><th>ID</th><th>TITLE</th><th>UNITS</th><th style={{ textAlign: "right" }}>ADD</th></tr></thead>
@@ -629,14 +623,12 @@ export default function MacroPage() {  const [rows, setRows] = useState<MRow[]>(
             </div>
           )}
           {loading && <p className="muted">PULLING FRED…</p>}
-          {err && <p className="neg">ERR: {err}</p>}
+          {err && <FredError err={err} />}
+          {hasKey && <FredNotice />}
         </div>
 
-        <EcoCalendar />
-
-        <EcmxMatrix />
-
-        <EcfcForecasts />
+        {hasKey === false && <div className="panel"><FredKeyForm onSaved={() => setHasKey(true)} /></div>}
+        {hasKey && <><EcoCalendar /><EcmxMatrix /><EcfcForecasts /></>}
 
         {GROUPS.map((g) => {
           const list = rows.filter((r) => r.group === g && r.ok);

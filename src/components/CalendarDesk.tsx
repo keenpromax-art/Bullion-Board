@@ -163,7 +163,7 @@ export default function CalendarDesk({ symbol, onOpen }: { symbol: string; onOpe
                   <td>{l.source}</td>
                   <td><span className={`badge ${l.ok ? "ok" : "bad"}`}>{l.ok ? "OK" : "NO DATA"}</span></td>
                   <td style={{ textAlign: "right" }}>{l.ok ? l.count : "—"}</td>
-                  <td className="faint" style={{ whiteSpace: "normal" }}>{/FRED key/i.test(l.note ?? "") ? <>NEEDS A FREE FRED KEY. <a href="/settings">ADD IT IN SETTINGS</a></> : l.note ?? ""}</td>
+                  <td className="faint" style={{ whiteSpace: "normal" }}>{/FRED key/i.test(l.note ?? "") ? <>NEEDS A FREE FRED KEY. <a href="/settings" style={{ textDecoration: "underline" }}>ADD IT IN SETTINGS</a></> : l.note ?? ""}</td>
                 </tr>
               ))}
             </tbody>

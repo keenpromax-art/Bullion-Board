@@ -7,6 +7,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { THEME_OPTIONS, useExperience } from "@/app/experiences/ExperienceProvider";
+import { FredNotice } from "@/components/FredKey";
+import ProfilesPanel from "@/components/ProfilesPanel";
 import { store } from "@/lib/store";
 import { droidStore } from "../lib/droidStore";
 import type { DroidMode } from "../lib/types";
@@ -22,12 +24,15 @@ export default function Preferences() {
   const [key, setKey] = useState("");
   const [model, setModel] = useState("");
   const [msg, setMsg] = useState("");
+  const [fred, setFred] = useState("");
+  const [fredMsg, setFredMsg] = useState("");
 
   useEffect(() => {
     setMode(droidStore.getMode());
     setLite(droidStore.isLite());
     setKey(store.getORKey());
     setModel(store.getORModel());
+    setFred(store.getFredKey());
   }, []);
 
   function applyMode(m: string) {
@@ -38,6 +43,9 @@ export default function Preferences() {
 
   return (
     <div>
+      <H>PROFILE</H>
+      <ProfilesPanel />
+
       <H>APPEARANCE</H>
       <Pills ariaLabel="Theme" value={theme} onChange={(t) => setTheme(t as typeof theme)} items={THEME_OPTIONS.map((t) => ({ id: t.key, label: t.label }))} />
 
@@ -60,8 +68,25 @@ export default function Preferences() {
         </div>
         <button className="dx-btn" onClick={() => { store.setORKey(key.trim()); store.setORModel(model.trim()); setMsg("SAVED ON THIS DEVICE"); }}>SAVE</button>
         {msg && <Note>{msg}</Note>}
-        <Note>LEAVE THE KEY EMPTY TO USE THE SERVER&apos;S. IT STAYS IN THIS BROWSER.</Note>
+        <Note>LEAVE THE KEY EMPTY TO USE THE SERVER&apos;S. YOURS IS SAVED ONLY IN THIS BROWSER AND SENT WITH EACH AI QUESTION.</Note>
       </div>
+
+      <H>MACRO DATA (FRED)</H>
+      <div className="dx-col">
+        <div className="dx-searchbar">
+          <input type="password" value={fred} onChange={(e) => { setFred(e.target.value); setFredMsg(""); }} placeholder="YOUR FREE FRED KEY" aria-label="Your FRED key" autoComplete="off" />
+        </div>
+        <button className="dx-btn" onClick={() => { store.setFredKey(fred.trim()); setFredMsg(fred.trim() ? "SAVED ON THIS DEVICE" : "KEY REMOVED"); }}>SAVE</button>
+        {fredMsg && <Note>{fredMsg}</Note>}
+        <Note>MACRO DATA, US RELEASE DATES AND SOME BOND RATES NEED IT. FREE, NO CARD: <a href="https://fred.stlouisfed.org/docs/api/api_key.html" target="_blank" rel="noreferrer">GET A KEY</a></Note>
+        <FredNotice />
+      </div>
+
+      <H>PRIVACY</H>
+      <Link className="dx-row" href="/settings#delete">
+        <span>PRIVACY CHOICE AND DELETE MY DATA</span>
+        <span className="dx-right dx-faint">›</span>
+      </Link>
 
       <H>MORE</H>
       <Link className="dx-row" href="/settings">

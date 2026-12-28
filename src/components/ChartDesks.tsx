@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { useHoverIndex, HoverTip } from "./charts";
 import { LineChart, BarChart, Histogram } from "./charts";
 import { sma, ema, rsi, macd, bollinger, stochastic, stochRsi, adx, roc, williamsR, mfi, atr, obv, donchian } from "@/lib/indicators";
+import PlotSvg from "@/components/PlotSvg";
+import { userStorage } from "@/lib/profiles";
 
 /* ---------------- svg helpers ---------------- */
 
@@ -70,7 +72,12 @@ interface Series {
 /* ---------------- master chart suite ---------------- */
 
 export function ChartPanels({ bars, series }: { bars: Bars[]; series: Series }) {
-  if (!bars.length) return null;
+  const n = bars.length;
+  const hP = useHoverIndex(n);
+  const hV = useHoverIndex(n);
+  const hR = useHoverIndex(n);
+  const hM = useHoverIndex(n);
+  if (!n) return null;
   const closes = bars.map((b) => b.close);
   const vols = bars.map((b) => b.volume || 0);
   const maxV = Math.max(...vols, 1);
@@ -81,11 +88,6 @@ export function ChartPanels({ bars, series }: { bars: Bars[]; series: Series }) 
   const rsi = series.rsi.filter((v): v is number => v !== null);
   const rsiLast = rsi.length ? rsi[rsi.length - 1] : null;
   const pxLast = closes.length ? closes[closes.length - 1] : null;
-  const n = bars.length;
-  const hP = useHoverIndex(n);
-  const hV = useHoverIndex(n);
-  const hR = useHoverIndex(n);
-  const hM = useHoverIndex(n);
   const barAt = (i: number | null) => (i === null ? null : bars[i]);
   const valAt = (arr: (number | null)[], i: number | null) =>
     i === null ? null : (arr[i] === null || arr[i] === undefined || !isFinite(arr[i] as number) ? null : (arr[i] as number));
@@ -197,6 +199,8 @@ export function ChartPanels({ bars, series }: { bars: Bars[]; series: Series }) 
 
 function MacdPanel({ series, dates }: { series: Series; dates?: string[] }) {
   const all = [...series.macdLine, ...series.macdSig].filter((v): v is number => v !== null);
+  const n = series.macdLine.length;
+  const hov = useHoverIndex(n);
   if (!all.length) return <p className="muted">NO MACD.</p>;
   const mn = Math.min(...all, 0), mx = Math.max(...all, 0);
   const H = 90;
@@ -207,8 +211,6 @@ function MacdPanel({ series, dates }: { series: Series; dates?: string[] }) {
   const lL = lastOf(series.macdLine), lS = lastOf(series.macdSig), lH = lastOf(series.macdHist);
   const f2 = (v: number | null) => (v === null ? "—" : v.toFixed(3));
   const zeroY = H - 6 - ((0 - mn) / (mx - mn || 1)) * (H - 12);
-  const n = series.macdLine.length;
-  const hov = useHoverIndex(n);
   const at = (arr: (number | null)[], i: number | null) =>
     i === null ? null : (arr[i] === null || arr[i] === undefined || !isFinite(arr[i] as number) ? null : (arr[i] as number));
   const yOf = (v: number) => H - 6 - ((v - mn) / (mx - mn || 1)) * (H - 12);
@@ -372,7 +374,7 @@ export function ExtraPanels({ bars }: { bars: Bars[] }) {
   const [on, setOn] = useState<string[]>(() => {
     if (typeof window === "undefined") return LIB_DEFAULT;
     try {
-      const v = JSON.parse(window.localStorage.getItem(LIB_KEY) ?? "null");
+      const v = JSON.parse(userStorage.getItem(LIB_KEY) ?? "null");
       if (Array.isArray(v)) {
         const clean = v.filter((x) => XPANELS.some((p) => p.id === x));
         if (clean.length) return clean;
@@ -381,7 +383,7 @@ export function ExtraPanels({ bars }: { bars: Bars[] }) {
     return LIB_DEFAULT;
   });
   useEffect(() => {
-    try { window.localStorage.setItem(LIB_KEY, JSON.stringify(on)); } catch { /* quota */ }
+    try { userStorage.setItem(LIB_KEY, JSON.stringify(on)); } catch { /* quota */ }
   }, [on]);
   if (!bars.length) return null;
   const closes = bars.map((b) => b.close);
@@ -996,7 +998,7 @@ export function FrontierPanel({ symbols, title }: { symbols: string[]; title: st
     <div className="grid">
       <div className="panel panel-glow">
         <p className="p-head">{title} — {pts.length} portfolios · LONG-ONLY · RF {RF}%{corr !== null ? ` · CORR ${corr.toFixed(2)}` : ""}</p>
-        <svg viewBox={`0 0 ${X} ${H}`} style={{ width: "100%", height: H }} preserveAspectRatio="none">
+        <PlotSvg viewBox={`0 0 ${X} ${H}`} style={{ width: "100%", height: H }} preserveAspectRatio="none">
           {env.length > 1 && (
             <polyline points={env.map((e) => `${px(e.vol).toFixed(1)},${py(e.ret).toFixed(1)}`).join(" ")} fill="none" stroke="var(--amber)" strokeWidth="1.6" opacity="0.85" />
           )}
@@ -1004,7 +1006,7 @@ export function FrontierPanel({ symbols, title }: { symbols: string[]; title: st
           {assets.map((a) => <g key={a.s}><circle cx={px(a.vol)} cy={py(a.ret)} r="4" fill={isBench(a.s) ? "var(--sub)" : "var(--sec)"}><title>{a.s} · VOL {a.vol.toFixed(1)}% · RET {a.ret.toFixed(1)}%</title></circle><text x={px(a.vol) + lblDx(a.vol)} y={py(a.ret) + 4} fontSize="10" fill={isBench(a.s) ? "var(--sub)" : "var(--sec)"} textAnchor={lblX(a.vol)}>{a.s.replace(".NS", "")}</text></g>)}
           <circle cx={px(minV.vol)} cy={py(minV.ret)} r="5" fill="none" stroke="var(--green)" strokeWidth="2"><title>MIN VOL · VOL {minV.vol.toFixed(1)}% · RET {minV.ret.toFixed(1)}%</title></circle>
           <circle cx={px(best.vol)} cy={py(best.ret)} r="5" fill="var(--amber)"><title>MAX SHARPE {best.sh.toFixed(2)} · VOL {best.vol.toFixed(1)}% · RET {best.ret.toFixed(1)}%</title></circle>
-        </svg>
+        </PlotSvg>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5 }} className="faint">
           <span>← VOL {vMn.toFixed(0)}% … {vMx.toFixed(0)}% →</span>
           <span>RET {rMn.toFixed(0)}% … {rMx.toFixed(0)}% ↑</span>

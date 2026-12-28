@@ -4,6 +4,7 @@ import {
   treasuryCurve, unavailableProvider, UNAVAILABLE_PROVIDERS,
 } from "@/lib/fi/providers";
 import type { CurveDay, FredKey, NseBondRow, NseKind } from "@/lib/fi/providers";
+import { FRED_KEY_NEEDED, reserveFred } from "@/lib/fred";
 import { rbiDebt } from "@/lib/fi/rbi";
 import type { RbiDebt } from "@/lib/fi/rbi";
 import { analyseBond, bondUniverse, ratingBucket, BOND_TYPE_LABELS, RATING_ORDER } from "@/lib/fi/bonds";
@@ -47,7 +48,7 @@ const NEEDS: Record<Desk, Needs> = {
 
 const NO_RBI: RbiDebt = { leg: leg([], [], "RBI"), releases: [], auctions: [], sdl: [], upcoming: [], money: [], pillars: [] };
 
-async function load(desk: Desk) {
+async function load(desk: Desk, fredKey: string) {
   const need = NEEDS[desk];
   const legs: ProviderLeg[] = [];
   const guard = async <T,>(name: string, p: Promise<T>, fallback: T, toLeg: (v: T) => ProviderLeg): Promise<T> => {
@@ -63,12 +64,22 @@ async function load(desk: Desk) {
   const fred: Partial<Record<FredKey, ProviderLeg>> = {};
   const tapes: Partial<Record<NseKind, { rows: NseBondRow[]; asOf: string }>> = {};
   const none = leg([], [], "");
+  let series = need.fred ?? [];
+  if (series.length) {
+    try {
+      if (!fredKey) throw new Error(FRED_KEY_NEEDED);
+      reserveFred(fredKey, series.length);
+    } catch (e: unknown) {
+      legs.push(leg([], [(e as Error).message], "FRED"));
+      series = [];
+    }
+  }
   const [rbi, ust, nyfed, ecb] = await Promise.all([
     need.rbi ? guard("RBI", rbiDebt(), NO_RBI, (v) => v.leg) : NO_RBI,
     need.ust ? guard("UST", treasuryCurve(), { leg: none, days: [] as CurveDay[] }, (v) => v.leg) : { leg: none, days: [] as CurveDay[] },
     need.nyfed ? guard("FRBNY", nyFedRates(), none, (v) => v) : none,
     need.ecb ? guard("ECB", ecbFx(), none, (v) => v) : none,
-    ...(need.fred ?? []).map(async (k) => { fred[k] = await guard(`FRED ${k}`, fredObservations(k, 260), none, (v) => v); }),
+    ...series.map(async (k) => { fred[k] = await guard(`FRED ${k}`, fredObservations(k, fredKey, 260), none, (v) => v); }),
     ...(need.tape ?? []).map(async (k) => {
       tapes[k] = await guard(`NSE ${k}`, nseBonds(k), { leg: none, rows: [], asOf: "" }, (v) => v.leg);
     }),
@@ -528,26 +539,27 @@ function build(desk: Desk, d: Loaded, sp: URLSearchParams): Record<string, unkno
   }
 }
 
-export async function GET(req: NextRequest, { params }: { params: { desk: string } }) {
-  const desk = params.desk;
+export async function GET(req: NextRequest, { params }: { params: Promise<{ desk: string }> }) {
+  const { desk } = await params;
   if (!isFiDesk(desk)) return NextResponse.json({ error: `UNKNOWN FI DESK ${desk}` }, { status: 404 });
-  const d = await load(desk);
+  const d = await load(desk, (req.headers.get("x-fred-key") ?? "").trim());
   if (desk === "overview") d.legs.push(unavailableProvider("FBIL"), unavailableProvider("CCIL"));
   return NextResponse.json({
     desk, generatedAt: new Date().toISOString(), legs: d.legs, data: build(desk, d, req.nextUrl.searchParams),
     disclosure: "NO SIMULATED OR MODELLED VALUE IS LABELLED AS A LIVE MARKET PRICE. SEE PER-OBSERVATION CLASSIFICATION.",
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-export async function POST(req: NextRequest, { params }: { params: { desk: string } }) {
-  if (params.desk !== "valuation" && params.desk !== "portfolio") {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ desk: string }> }) {
+  const { desk } = await params;
+  if (desk !== "valuation" && desk !== "portfolio") {
     return NextResponse.json({ error: "POST SUPPORTED ONLY FOR VALUATION / PORTFOLIO" }, { status: 405 });
   }
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
   const settlement = String(body.settlement ?? today());
   const opt = (v: unknown) => (v === null || v === undefined || v === "" || !isNum(Number(v)) ? undefined : Number(v));
 
-  if (params.desk === "valuation") {
+  if (desk === "valuation") {
     const bond = coerceBond(body.bond);
     if (!termsOk(bond)) return NextResponse.json({ error: "COUPON, ISSUE DATE AND A FUTURE MATURITY ARE REQUIRED." }, { status: 400 });
     const price = opt(body.price) ?? NaN, y = opt(body.ytm) ?? NaN;

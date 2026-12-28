@@ -13,6 +13,8 @@ import {
   suggestionAccuracy, expiryToDays, solveIV, OC_RISK_FREE,
   type ChainRow,
 } from "@/lib/ochain";
+import PlotSvg from "@/components/PlotSvg";
+import { userStorage } from "@/lib/profiles";
 
 interface HistRow {
   time: string; value: number; score: number | null; pcr: number;
@@ -85,14 +87,14 @@ export default function OChainPage() {
 
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(`iss.ochain.${instKey}`);
+      const raw = userStorage.getItem(`iss.ochain.${instKey}`);
       setHist(raw ? JSON.parse(raw) : []);
     } catch { setHist([]); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instKey]);
 
   useEffect(() => {
-    try { window.localStorage.setItem(`iss.ochain.${instKey}`, JSON.stringify(hist.slice(-200))); } catch { /* quota */ }
+    try { userStorage.setItem(`iss.ochain.${instKey}`, JSON.stringify(hist.slice(-200))); } catch { /* quota */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hist]);
 
@@ -331,18 +333,18 @@ export default function OChainPage() {
         <div className="panel panel-glow">
           <p className="p-head">NSE option chain — {symbol} · {expiry || "NO EXPIRY"} · {mode.toUpperCase()}</p>
           <div className="toolbar">
-            <select className="box" value={mode} onChange={(e) => { setMode(e.target.value as "Index" | "Stock"); setSymbol(e.target.value === "Index" ? (symbols.indices[0] ?? "NIFTY") : (symbols.stocks[0] ?? "")); }}>
+            <select className="box" aria-label="Index or stock" value={mode} onChange={(e) => { setMode(e.target.value as "Index" | "Stock"); setSymbol(e.target.value === "Index" ? (symbols.indices[0] ?? "NIFTY") : (symbols.stocks[0] ?? "")); }}>
               <option value="Index">INDEX</option>
               <option value="Stock">STOCK</option>
             </select>
-            <select className="box" value={symbol} onChange={(e) => setSymbol(e.target.value)} style={{ minWidth: 150 }}>
+            <select className="box" aria-label="Underlying" value={symbol} onChange={(e) => setSymbol(e.target.value)} style={{ minWidth: 150 }}>
               {(mode === "Index" ? symbols.indices : symbols.stocks).map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
-            <select className="box" value={expiry} onChange={(e) => setExpiry(e.target.value)} style={{ minWidth: 130 }}>
+            <select className="box" aria-label="Expiry" value={expiry} onChange={(e) => setExpiry(e.target.value)} style={{ minWidth: 130 }}>
               {expiries.length === 0 && <option value="">—</option>}
               {expiries.map((x) => <option key={x} value={x}>{x} · T-{expiryToDays(x)}D</option>)}
             </select>
-            <select className="box" value={strike || ""} onChange={(e) => setStrike(Number(e.target.value))} style={{ minWidth: 110 }}>
+            <select className="box" aria-label="Strike" value={strike || ""} onChange={(e) => setStrike(Number(e.target.value))} style={{ minWidth: 110 }}>
               {strikes.length === 0 && <option value="">STRIKE</option>}
               {strikes.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
@@ -353,7 +355,7 @@ export default function OChainPage() {
             <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }} className="muted">
               <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> AUTO-POLL
             </label>
-            <select className="box" value={intervalS} onChange={(e) => setIntervalS(Number(e.target.value))}>
+            <select className="box" aria-label="Refresh interval" value={intervalS} onChange={(e) => setIntervalS(Number(e.target.value))}>
               {[60, 120, 300, 600].map((s) => <option key={s} value={s}>{s >= 60 ? `${s / 60} MIN` : `${s}S`}</option>)}
             </select>
             <span className="muted" style={{ fontSize: 12 }}>FETCHES {fetches} · {ts ? `NSE TS ${ts}` : "NO TAPE YET"}</span>
@@ -442,7 +444,7 @@ export default function OChainPage() {
         {rows.length > 0 && (
           <div className="panel">
             <p className="p-head">OI distribution ±14 strikes around ATM</p>
-            <svg viewBox="0 0 640 150" style={{ width: "100%", height: 150 }} preserveAspectRatio="none">
+            <PlotSvg viewBox="0 0 640 150" style={{ width: "100%", height: 150 }} preserveAspectRatio="none">
               {win.map((r, i) => {
                 const mx = Math.max(...win.map((x) => Math.max(x.ceOI, x.peOI)), 1);
                 const bw = 640 / win.length;
@@ -457,7 +459,7 @@ export default function OChainPage() {
                 );
               })}
               <line x1="0" x2="640" y1="70" y2="70" stroke="var(--faint)" strokeWidth="1" />
-            </svg>
+            </PlotSvg>
             <div className="pills" style={{ marginTop: 6 }}>
               <span className="badge bad">■ CE OI (UP)</span>
               <span className="badge ok">■ PE OI (DOWN)</span>

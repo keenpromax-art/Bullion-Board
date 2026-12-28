@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
+import { DEFAULT_TICKER } from "@/lib/defaults";
+import { whenIdle } from "@/lib/idle";
 import { droidStore } from "../lib/droidStore";
 import { checkOpenPing } from "../lib/openAlarm";
 import { useIsDesktop, useIsTablet, useMounted } from "../lib/quotes";
@@ -91,6 +93,10 @@ export default function DroidShell({ children }: { children: React.ReactNode }) 
       window.clearInterval(t2);
     };
   }, [hydrate]);
+
+  // Opening a stock is the likeliest next tap, so its screen is downloaded early
+  // (the code only, no prices). Data-saver mode skips it.
+  useEffect(() => (droidStore.isLite() ? undefined : whenIdle(() => router.prefetch(`/s/${DEFAULT_TICKER}`))), [router]);
 
   const title = useMemo(() => {
     const hit = TITLES.find(([re]) => re.test(pathname));

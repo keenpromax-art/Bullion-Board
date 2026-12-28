@@ -109,7 +109,7 @@ export default function RiskDesk({ onOpen }: { symbol: string; onOpen?: (funcId:
     return (
       <div className="panel">
         <p className="p-head">Nothing to measure yet</p>
-        <p className="muted">THIS DESK READS YOUR PORTFOLIO AND YOUR BOND HOLDINGS. ADD TRADES ON {onOpen ? <button className="term-panel-sym as-btn" onClick={() => onOpen("101", "")}>HOLD</button> : <a href="/portfolio">HOLD</a>} OR BONDS ON {onOpen ? <button className="term-panel-sym as-btn" onClick={() => onOpen("129", "")}>FIPORT</button> : <a href="/module/129">FIPORT</a>}.</p>
+        <p className="muted">THIS DESK READS YOUR PORTFOLIO AND YOUR BOND HOLDINGS. ADD TRADES ON {onOpen ? <button className="term-panel-sym as-btn" onClick={() => onOpen("101", "")}>HOLD</button> : <a href="/portfolio" style={{ textDecoration: "underline" }}>HOLD</a>} OR BONDS ON {onOpen ? <button className="term-panel-sym as-btn" onClick={() => onOpen("129", "")}>FIPORT</button> : <a href="/module/129" style={{ textDecoration: "underline" }}>FIPORT</a>}.</p>
       </div>
     );
   }

@@ -9,7 +9,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { readBody } from "@/lib/readResponse";
+import { failReason, readBody } from "@/lib/readResponse";
 
 export interface Leg<T> {
   data: T | null;
@@ -50,8 +50,8 @@ export function useDeskFetch<T>(url: string | null): Leg<T> {
       }
       const body = await readBody(res);
       if (my !== seq.current) return;
-      if (!body.ok) setErr(body.note ?? `HTTP ${res.status}`);
-      else if (body.json?.ok === false) setErr(String(body.json.error ?? `HTTP ${res.status}`));
+      const why = failReason(body, res);
+      if (why) setErr(why);
       else setData(body.json as T);
       setLoading(false);
     })();

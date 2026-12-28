@@ -1149,8 +1149,8 @@ async function kindTerminal(sp: URLSearchParams) {
   };
 }
 
-export async function GET(req: NextRequest, { params }: { params: { kind: string } }) {
-  const kind = (params.kind || "").toLowerCase();
+export async function GET(req: NextRequest, { params }: { params: Promise<{ kind: string }> }) {
+  const kind = ((await params).kind || "").toLowerCase();
   const sp = req.nextUrl.searchParams;
   try {
     if (kind === "seasonality") return NextResponse.json(await kindSeasonality(sp));

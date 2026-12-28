@@ -35,7 +35,7 @@ export const FUNC_CODES: Record<string, string> = {
   "124": "CREDIT", "125": "BVAL", "126": "SWAP", "127": "AUCTION",
   "128": "MM", "129": "FIPORT", "130": "GFI", "131": "FIRESEARCH", "132": "FIRV",
   "133": "CAL", "134": "XPRT", "135": "SCRN", "136": "RISK", "137": "MON",
-  "138": "FXCM", "139": "FUND", "140": "FLOW", "141": "SRC",
+  "138": "FXCM", "139": "FUND", "140": "FLOW", "141": "SRC", "142": "FOP",
 };
 
 export const CODE_TO_ID: Record<string, string> = Object.fromEntries(

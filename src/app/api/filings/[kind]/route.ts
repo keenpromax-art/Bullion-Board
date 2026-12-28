@@ -507,8 +507,8 @@ async function handleNotes(sp: URLSearchParams, ua: string | null) {
 
 // -------------------------------------------------------------------- router
 
-export async function GET(req: NextRequest, ctx: { params: { kind: string } }) {
-  const kind = String(ctx?.params?.kind ?? "").toLowerCase();
+export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
+  const kind = String((await ctx.params).kind ?? "").toLowerCase();
   const sp = req.nextUrl.searchParams;
   const ua = sp.get("secua");
 

@@ -144,11 +144,11 @@ function AddFund({ code, name, navs, onAdded }: { code: string; name: string; na
     if (!(u > 0)) return setMsg("ENTER THE UNITS FROM YOUR STATEMENT.");
     if (!price || !(price > 0)) return setMsg(`AMFI HAS NO NAV LOADED FOR ${date}. TYPE THE ONE ON YOUR STATEMENT.`);
     if (!date || date > istToday()) return setMsg("CHECK THE DATE.");
+    const pf = book.active === ALL_PF ? book.portfolios[0].id : book.active;
     if (side === "SELL") {
-      const have = book.txns.filter((t) => t.symbol === mfKey(code) && t.date <= date).reduce((a, t) => a + (t.type === "SELL" ? -t.qty : t.type === "BUY" || t.type === "OPEN" ? t.qty : 0), 0);
+      const have = book.txns.filter((t) => t.pf === pf && t.symbol === mfKey(code) && t.date <= date).reduce((a, t) => a + (t.type === "SELL" ? -t.qty : t.type === "BUY" || t.type === "OPEN" ? t.qty : 0), 0);
       if (u > have + 1e-6) return setMsg(`ONLY ${n2(have)} UNITS HELD ON ${date}.`);
     }
-    const pf = book.active === ALL_PF ? book.portfolios[0].id : book.active;
     const ok = saveBook({ ...book, txns: [...book.txns, { id: newId(), pf, type: side, symbol: mfKey(code), date, qty: u, price, fees: 0, ratio: 1 }] });
     setMsg(ok ? `${side} OF ${n2(u)} UNITS SAVED TO ${book.portfolios.find((p) => p.id === pf)?.name ?? "PORTFOLIO"}.` : "THIS BROWSER REFUSED TO SAVE.");
     if (ok) { setUnits(""); setNav(""); onAdded(); }

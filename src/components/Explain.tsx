@@ -9,9 +9,13 @@ import React, {
   useMemo, useRef, useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { lookup, normKey, buildExplainPrompt, cacheKey, type ExplainEntry, type ExplainContext } from "@/lib/explain";
-import { chatComplete, streamChat, aiSystem, NO_INVENT } from "@/lib/ai";
+import type { ExplainEntry, ExplainContext } from "@/lib/explain";
+import { whenIdle } from "@/lib/idle";
 import { store } from "@/lib/store";
+
+// The 300-entry glossary downloads after the first screen is up, not before it.
+// Without it a label still opens, and the AI answer still works.
+const loadGlossary = () => import("@/lib/explain").catch(() => null);
 
 // ---------- Context ----------
 
@@ -54,6 +58,9 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
     tier1: null, tier2: "", tier2Loading: false, source: "", model: "",
   });
   const abortRef = useRef<AbortController | null>(null);
+  // Counts opens and closes, so a slow glossary never reopens what was closed.
+  const asked = useRef(0);
+  useEffect(() => whenIdle(() => void loadGlossary(), 6000), []);
   const tipRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLDivElement>(null);
   const [isMobile, setIsMobile] = useState(false);
@@ -147,13 +154,15 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
       if (!hit || !hit.label) return;
       const { label, ctx } = hit;
       const rect = hit.el.getBoundingClientRect();
-      // Show tier-1 instantly
-      const entry = lookup(label);
-      setState((s) => ({
-        ...s, open: true, label, ctx, anchor: rect,
-        tier1: entry, tier2: "", tier2Loading: false,
-        source: ctx.source ?? "GLOSSARY", model: store.getORModel(),
-      }));
+      const my = ++asked.current;
+      void loadGlossary().then((g) => {
+        if (my !== asked.current) return;
+        setState((s) => ({
+          ...s, open: true, label, ctx, anchor: rect,
+          tier1: g?.lookup(label) ?? null, tier2: "", tier2Loading: false,
+          source: ctx.source ?? "GLOSSARY", model: store.getORModel(),
+        }));
+      });
     }
 
     function onMouseLeave(e: MouseEvent) {
@@ -162,6 +171,7 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
       // Only close if not moving to the popover
       const related = e.relatedTarget as HTMLElement | null;
       if (related && (related.closest(".explain-popover") || related === tipRef.current)) return;
+      asked.current++;
       setState((s) => ({ ...s, open: false }));
     }
 
@@ -235,9 +245,11 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (el as HTMLElement).isContentEditable;
   }
 
-  const openExplain = useCallback((label: string, ctx: ExplainContext = {}, anchor?: DOMRect) => {
+  const openExplain = useCallback(async (label: string, ctx: ExplainContext = {}, anchor?: DOMRect) => {
     const rect = anchor ?? new DOMRect(0, 0, 0, 0);
-    const entry = lookup(label);
+    const my = ++asked.current;
+    const entry = (await loadGlossary())?.lookup(label) ?? null;
+    if (my !== asked.current) return;
     setState((s) => ({
       ...s, open: true, label, ctx, anchor: rect,
       tier1: entry, tier2: "", tier2Loading: false,
@@ -250,6 +262,7 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const close = useCallback(() => {
+    asked.current++;
     abortRef.current?.abort();
     abortRef.current = null;
     setState((s) => ({ ...s, open: false, tier2: "", tier2Loading: false }));
@@ -260,7 +273,14 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const fetchTier2 = useCallback(async (label: string, ctx: ExplainContext) => {
-    const ck = cacheKey(label, ctx);
+    const my = asked.current;
+    const [g, ai] = await Promise.all([loadGlossary(), import("@/lib/ai").catch(() => null)]);
+    if (my !== asked.current) return;
+    if (!g || !ai) {
+      setState((s) => ({ ...s, tier2: "AI OFFLINE — GLOSSARY ONLY", tier2Loading: false }));
+      return;
+    }
+    const ck = g.cacheKey(label, ctx);
     // Check cache
     const cached = store.getExplainCacheEntry(ck);
     if (cached) {
@@ -277,8 +297,8 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const entry = lookup(label);
-    const msgs = buildExplainPrompt(label, entry, ctx);
+    const entry = g.lookup(label);
+    const msgs = g.buildExplainPrompt(label, entry, ctx);
     const isDef = !ctx.symbol;
 
     setState((s) => ({ ...s, tier2Loading: true }));
@@ -287,7 +307,7 @@ export function ExplainProvider({ children }: { children: React.ReactNode }) {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    const p = streamChat(msgs, {
+    const p = ai.streamChat(msgs, {
       model: store.getExplainerModel(),
       apiKey: store.getORKey(),
       signal: ctrl.signal,
@@ -627,7 +647,7 @@ export function Explainable({
 }: {
   term: string;
   ctx?: ExplainContext;
-  as?: keyof JSX.IntrinsicElements;
+  as?: keyof React.JSX.IntrinsicElements;
   children?: React.ReactNode;
   dot?: boolean;
 }) {

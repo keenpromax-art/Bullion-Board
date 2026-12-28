@@ -9,7 +9,7 @@
 //
 // The contact address is a person's email, so it is never echoed back to a
 // browser in full and never exported in a settings backup (backup.ts
-// SECRET_KEYS). Precedence mirrors lib/fred.ts fredKey(): explicit param ->
+// SECRET_KEYS). Precedence: explicit param ->
 // process.env -> empty.
 
 const SEC_UA_BASE = "BullionBoard/1.0 (filings desk; research terminal)";

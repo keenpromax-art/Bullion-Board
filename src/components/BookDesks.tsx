@@ -2,6 +2,7 @@
 
 import { ReadNoteGate } from "@/components/DeskPlanGate";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ownKey, userStorage } from "@/lib/profiles";
 
 // Book Reader — PDF library with per-book page memory. Binaries live in
 // IndexedDB (too big for localStorage); library index + last-page map live
@@ -30,7 +31,7 @@ const PRESETS: BookEntry[] = [
 
 function readJSON<T>(key: string, fb: T): T {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = userStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fb;
   } catch {
     return fb;
@@ -39,7 +40,7 @@ function readJSON<T>(key: string, fb: T): T {
 
 function writeJSON(key: string, val: unknown): void {
   try {
-    window.localStorage.setItem(key, JSON.stringify(val));
+    userStorage.setItem(key, JSON.stringify(val));
   } catch {
     /* quota — progress loss only */
   }
@@ -60,7 +61,7 @@ async function idbPut(id: string, blob: Blob): Promise<void> {
   const db = await idb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("files", "readwrite");
-    tx.objectStore("files").put(blob, id);
+    tx.objectStore("files").put(blob, ownKey(id));
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => { db.close(); reject(tx.error); };
   });
@@ -70,7 +71,7 @@ async function idbGet(id: string): Promise<Blob | undefined> {
   const db = await idb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("files", "readonly");
-    const rq = tx.objectStore("files").get(id);
+    const rq = tx.objectStore("files").get(ownKey(id));
     rq.onsuccess = () => { db.close(); resolve(rq.result as Blob | undefined); };
     rq.onerror = () => { db.close(); reject(rq.error); };
   });
@@ -80,7 +81,7 @@ async function idbDel(id: string): Promise<void> {
   const db = await idb();
   return new Promise((resolve) => {
     const tx = db.transaction("files", "readwrite");
-    tx.objectStore("files").delete(id);
+    tx.objectStore("files").delete(ownKey(id));
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => { db.close(); resolve(); };
   });

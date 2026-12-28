@@ -17,8 +17,8 @@ import { calmar, ewmaVol, maxDrawdown, monteCarloGBM, profitFactor, sharpe, sort
 // export) is computed in-browser-compatible form and the page explains the
 // web equivalent.
 
-export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
-  const id = params.id;
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const id = (await params).id;
   const mod = MODULE_MAP[id];
   if (!mod) return NextResponse.json({ error: `Unknown module ${id}` }, { status: 404 });
   const sp = req.nextUrl.searchParams;

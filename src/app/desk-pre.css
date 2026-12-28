@@ -87,7 +87,7 @@
 .pre-chip-px { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.3px; }
 .pre-chip-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .pre-chip-tags { display: flex; gap: 4px; flex-wrap: wrap; }
-.pre-tag { font-size: 8.5px; letter-spacing: 0.1em; padding: 0 4px; border-radius: 2px; border: 1px solid var(--grid); color: var(--faint); }
+.pre-tag { font-size: 9px; letter-spacing: 0.1em; padding: 0 4px; border-radius: 2px; border: 1px solid var(--grid); color: var(--faint); }
 .pre-tag.fit { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .pre-tag.tape { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 50%, transparent); }
 .pre-chip.dead { opacity: 0.55; }
@@ -190,7 +190,7 @@
   margin-left: auto; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
   color: var(--faint); white-space: nowrap;
 }
-@media (max-width: 1080px) { .pre-cl-note { margin-left: 0; white-space: normal; } }
+@media (max-width: 1439px) { .pre-cl-note { margin-left: 0; white-space: normal; } }
 .pre-kicker { font-size: 10px; letter-spacing: 0.18em; color: var(--faint); text-transform: uppercase; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pre-verdict { font-size: 40px; font-weight: 800; line-height: 0.98; letter-spacing: -1.2px; }
 .pre-verdict.sm { font-size: 25px; letter-spacing: -0.6px; }
@@ -227,7 +227,7 @@
 .pre-figure-m { font-size: 11.5px; color: var(--sub); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 /* The gauge keeps its aspect ratio: `meet` + auto height is what stops the axis
    captions from stretching when the column is wide. */
-.pre-gauge { display: grid; gap: 6px; }
+.pre-gauge { display: grid; gap: 6px; max-width: 520px; }
 .pre-gauge svg { display: block; width: 100%; height: auto; }
 .pre-gauge-ax { display: flex; justify-content: space-between; gap: 10px; font-size: 9.5px; color: var(--faint); letter-spacing: 0.06em; }
 .pre-meters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -311,7 +311,7 @@
 .pre-tc-axis .zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--grid); }
 .pre-tc-axis .band { position: absolute; top: 3px; bottom: 3px; background: color-mix(in srgb, var(--amber) 28%, transparent); }
 .pre-tc-axis .mark { position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1px; }
-.pre-tc-axis-legend { display: flex; justify-content: space-between; font-size: 8.5px; letter-spacing: 0.06em; color: var(--faint); margin-top: -1px; }
+.pre-tc-axis-legend { display: flex; justify-content: space-between; font-size: 9px; letter-spacing: 0.06em; color: var(--faint); margin-top: -1px; }
 .pre-tc-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 9.5px; color: var(--faint); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
 
 /* ---------- breadth ---------- */
@@ -515,6 +515,54 @@
   .pre-heat { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pre-tl-nodes { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- phones (viewport, not container) ----------
+   The mobile desk bridge (/d/109) and the standalone page (/opening) are NOT
+   inside a .term-panel-body, so none of the `@container panel` collapses above
+   reach them: on a 360px phone the masthead kept its desktop two columns and
+   the 236px call block left ~34px for the index name. These are the same
+   collapses on the viewport axis. */
+@media (max-width: 900px) {
+  .pre-mast { grid-template-columns: minmax(0, 1fr); }
+  .pre-mast-right { justify-items: stretch; text-align: left; }
+  .pre-mast-call { min-width: 0; }
+  .pre-mast-actions { justify-content: flex-start; }
+}
+@media (max-width: 640px) {
+  .pre-shell { padding: 12px 0; }
+  .pre-mast { padding: 12px; }
+  .pre-title-name { font-size: 28px; }
+  /* Label/value pairs on a two-column grid. The "/" separators only make sense
+     while the run stays on one line; wrapped, they strand at line starts. */
+  .pre-mast-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+  .pre-mast-meta .pre-sep { display: none; }
+  .pre-mast-meta > span { flex-wrap: wrap; gap: 0 6px; }
+  .pre-mast-meta > span:first-child, .pre-mast-meta > span:last-child { grid-column: 1 / -1; }
+  .pre-mast-actions button.ghost { flex: 1 1 0; white-space: nowrap; }
+
+  /* Index cards keep their content width and the rail scrolls; they never
+     shrink under the price they carry. */
+  .pre-chip { flex: 0 0 auto; min-width: 140px; }
+  .pre-chip-px, .pre-chip-sub > span { white-space: nowrap; }
+
+  .pre-verdict { font-size: 28px; }
+  .pre-figure-xl { font-size: 28px; }
+  .pre-card .cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pre-tl-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pre-meters { grid-template-columns: minmax(0, 1fr); }
+
+  /* Title on its own line, meta under it, instead of both wrapping in halves. */
+  .pre-sec-head { flex-wrap: wrap; gap: 2px 10px; }
+  .pre-sec-t { white-space: nowrap; }
+  .pre-sec-meta { flex: 1 0 100%; text-align: left; }
+  /* The six-column breadth table does not need the global 960px floor, which
+     pushed LAST and CHG % off a phone screen behind an empty SEC column. */
+  .pre-card .scrollx:not(.pre-legs) table.plain { min-width: 520px; }
+}
+@media (max-width: 400px) { .pre-gauge svg text[font-size="9"] { font-size: 10.5px; } }
+/* The mobile bridge scrolls its own body and has no command bar above it. */
+.dx-bridge-body { --pre-nav-top: -8px; } /* cancels the body padding sticky insets by */
+.dx-bridge-body .pre-sec { scroll-margin-top: 52px; }
 
 /* ===========================================================================
    LIGHT-THEME FINISHES

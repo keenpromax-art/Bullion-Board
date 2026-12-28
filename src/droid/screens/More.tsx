@@ -5,6 +5,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { switchProfile } from "@/components/ProfileGate";
+import { useProfile } from "@/components/ProfilesPanel";
 import { store } from "@/lib/store";
 import { droidStore } from "../lib/droidStore";
 import { useMounted } from "../lib/quotes";
@@ -26,6 +28,7 @@ const MINE: Tile[] = [
 
 export default function More() {
   const mounted = useMounted();
+  const { me, count } = useProfile();
   const [mode, setMode] = useState<DroidMode>("simple");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string[]>([]);
@@ -71,6 +74,12 @@ export default function More() {
 
       {!query && (
         <>
+          {me && (count > 1 || me.pin) && (
+            <button type="button" className="dx-row" onClick={switchProfile}>
+              <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>PROFILE: {me.name}</span>
+              <span className="dx-right dx-amber">{count > 1 ? "SWITCH" : "LOCK"}</span>
+            </button>
+          )}
           <H>TOOLS</H>
           <Tiles items={TOOL_TILES} />
           <H>OTHER MARKETS</H>
@@ -126,7 +135,7 @@ export default function More() {
       <Link className="dx-row" href="/preferences">
         <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span className="dx-sym">APP SETTINGS</span>
-          <span className="dx-name">THEME · AI KEY · DATA SAVER · MODE</span>
+          <span className="dx-name">PROFILES · THEME · AI KEY · DATA SAVER · MODE</span>
         </span>
         <span className="dx-right dx-faint">›</span>
       </Link>
@@ -142,6 +151,8 @@ export default function More() {
         DATA: YAHOO, RSS WIRE, NSE PUBLIC ENDPOINTS (BETA) — GAPS RENDER AS {`—`}, NEVER AS A GUESS.
         NOT INVESTMENT ADVICE.
       </Note>
+      <Link className="dx-row" href="/privacy"><span>PRIVACY</span><span className="dx-right dx-faint">›</span></Link>
+      <Link className="dx-row" href="/terms"><span>TERMS</span><span className="dx-right dx-faint">›</span></Link>
     </div>
   );
 }

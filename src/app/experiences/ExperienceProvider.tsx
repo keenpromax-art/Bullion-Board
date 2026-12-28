@@ -25,6 +25,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { userStorage } from "@/lib/profiles";
 
 export type Experience = "guided" | "hybrid" | "pro";
 export type Theme = "light" | "dark" | "system";
@@ -97,7 +98,7 @@ const Ctx = createContext<ExperienceCtx | null>(null);
 function readLS<T>(key: string, ok: (v: unknown) => v is T, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = userStorage.getItem(key);
     if (!raw) return fallback;
     const v = JSON.parse(raw);
     return ok(v) ? v : fallback;
@@ -109,7 +110,7 @@ function readLS<T>(key: string, ok: (v: unknown) => v is T, fallback: T): T {
 function writeLS(key: string, value: unknown): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    userStorage.setItem(key, JSON.stringify(value));
   } catch {
     /* quota — the preference simply does not persist */
   }

@@ -20,7 +20,7 @@ import { useDeskFetch } from "@/lib/useDeskFetch";
 import { BarChart, HBars, LineChart } from "@/components/charts";
 import { funcCode } from "@/lib/terminal";
 import { store } from "@/lib/store";
-import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
+import { chatComplete, aiSystem, NO_INVENT, untrusted } from "@/lib/ai";
 import { ExportButton } from "@/components/ExportKit";
 import type { HouseFiling, SenateIndexRow, UkClass, UkInterest, UkMember } from "@/lib/politicians";
 
@@ -169,7 +169,7 @@ function AI({ regime, prompt, enabled }: { regime: string; prompt: string; enabl
         await chatComplete(
           [
             { role: "system", content: aiSystem.poliPortfolio(regime) },
-            { role: "user", content: `${prompt} ${NO_INVENT}` },
+            { role: "user", content: `${untrusted("REGISTER", prompt, 60_000)} ${NO_INVENT}` },
           ],
           { apiKey: store.getORKey(), model: store.getORModel() }
         )

@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chatComplete, aiSystem } from "@/lib/ai";
-import { store } from "@/lib/store";
+import { fredHeaders, store } from "@/lib/store";
 import { fmtNum, fmtPct } from "@/lib/utils";
 import type { MdClassification, ProviderLeg } from "@/lib/fi/types";
+import { FredNotice } from "@/components/FredKey";
+import PlotSvg from "@/components/PlotSvg";
+import { userStorage } from "@/lib/profiles";
 
 export interface FiResponse {
   desk: string;
@@ -28,7 +31,7 @@ export function useFi(desk: string, query = "", pollMs = 0) {
     let cancelled = false;
     setLoading(true); setError("");
     const url = `/api/fi/${desk}${query ? `?${query}` : ""}`;
-    fetch(url)
+    fetch(url, { headers: fredHeaders() })
       .then(async (r) => {
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
@@ -204,7 +207,8 @@ export function SourcesPanel({ legs, generatedAt }: { legs: ProviderLeg[]; gener
           {rows.length > 40 && <p className="faint" style={{ fontSize: 10.5 }}>FIRST 40 OF {rows.length} SHOWN</p>}
         </div>
       )}
-      {errors.map((e, i) => <p className="faint" key={i} style={{ fontSize: 10.5 }}>⚠ {e}</p>)}
+      {errors.map((e, i) => <p className="faint" key={i} style={{ fontSize: 10.5 }}>⚠ {e}{/FRED key/i.test(e) && <> · <a href="/settings" style={{ textDecoration: "underline" }}>OPEN SETTINGS ↗</a></>}</p>)}
+      {rows.some((o) => o.source === "FRED") && <FredNotice />}
       {generatedAt && <p className="faint" style={{ fontSize: 10.5 }}>RESPONSE BUILT {generatedAt.replace("T", " ").slice(0, 19)} UTC · NO SIMULATED VALUE IS LABELLED LIVE</p>}
     </div>
   );
@@ -218,13 +222,13 @@ export function useFiHoldings(): [FiHolding[], (next: FiHolding[]) => void] {
   const [holds, setHolds] = useState<FiHolding[]>([]);
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(HOLDINGS_KEY) ?? "[]");
+      const saved = JSON.parse(userStorage.getItem(HOLDINGS_KEY) ?? "[]");
       if (Array.isArray(saved)) setHolds(saved.filter((h) => h?.isin && h?.bond?.maturityDate && isFinite(h.quantity) && isFinite(h.price)));
     } catch { /* unreadable storage: start empty */ }
   }, []);
   return [holds, (next) => {
     setHolds(next);
-    try { localStorage.setItem(HOLDINGS_KEY, JSON.stringify(next)); } catch { /* storage blocked: keep for this visit */ }
+    try { userStorage.setItem(HOLDINGS_KEY, JSON.stringify(next)); } catch { /* storage blocked: keep for this visit */ }
   }];
 }
 
@@ -265,7 +269,7 @@ export function YieldCurveSvg({ par, zeros, compare, marks, parLabel = "PAR YIEL
   const line = (pts: Array<{ tenor: number; rate: number }>) => pts.map((p, i) => `${i ? "L" : "M"}${X(p.tenor).toFixed(1)},${Y(p.rate).toFixed(1)}`).join(" ");
   return (
     <div className="scrollx">
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: compact ? 0 : 520, height: "auto" }} role="img" aria-label="Yield curve">
+      <PlotSvg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: compact ? 0 : 560, height: "auto" }} role="img" aria-label="Yield curve">
         {[0, 0.25, 0.5, 0.75, 1].map((f) => (
           <g key={f}>
             <line x1={PAD} x2={W - PAD} y1={PAD + f * (H - 2 * PAD)} y2={PAD + f * (H - 2 * PAD)} stroke="var(--grid)" strokeWidth={1} />
@@ -285,7 +289,7 @@ export function YieldCurveSvg({ par, zeros, compare, marks, parLabel = "PAR YIEL
         {[0.25, 1, 2, 5, 10, 30].filter((t) => Math.log(Math.max(t, 0.02)) >= xmin && Math.log(t) <= xmax).map((t) => (
           <text key={t} x={X(t)} y={H - 7} fill="var(--faint)" fontSize={9} textAnchor="middle">{t}Y</text>
         ))}
-      </svg>
+      </PlotSvg>
       <p className="faint" style={{ fontSize: 10.5 }}>AMBER — {parLabel} (OBSERVED){zv.length ? " · YELLOW --- ZERO (MODELLED)" : ""}{cv.length ? ` · GREY ··· ${compare?.label}` : ""}{mk.length ? " · GREY DOTS = NSE SESSION TRADES WITH YIELD BAND" : ""} · Y-AXIS % · LOG TENOR</p>
     </div>
   );
@@ -299,7 +303,7 @@ export function CashflowBars({ flows }: { flows: Array<{ date: string; coupon: n
   const bw = Math.max(2, (W - PAD * 2) / ok.length - 2);
   return (
     <div className="scrollx">
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 520, height: "auto" }} role="img" aria-label="Bond cash flows">
+      <PlotSvg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 560, height: "auto" }} role="img" aria-label="Bond cash flows">
         <line x1={PAD} x2={W - PAD} y1={H - 24} y2={H - 24} stroke="var(--grid)" />
         {ok.map((f, i) => {
           const x = PAD + i * ((W - PAD * 2) / ok.length);
@@ -313,7 +317,7 @@ export function CashflowBars({ flows }: { flows: Array<{ date: string; coupon: n
             </g>
           );
         })}
-      </svg>
+      </PlotSvg>
       <p className="faint" style={{ fontSize: 10.5 }}>AMBER = COUPON · YELLOW = REDEMPTION · PER 100 FACE</p>
     </div>
   );

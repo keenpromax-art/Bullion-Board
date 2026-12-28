@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { linkTo, loadNotes, nextId, noteTickers, parseTickers, sortNotes, stamp } from "@/components/NotesDesk";
+import { linkTo, loadNotes, nextId, noteTickers, parseTickers, sortNotes, stamp } from "@/lib/notes";
 import { store } from "@/lib/store";
 import type { Note as Memo } from "@/lib/types";
 import { baseSym, istDate } from "../lib/format";

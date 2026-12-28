@@ -50,7 +50,7 @@ export default function Agenda() {
         <Pills ariaLabel="Window" value={span} onChange={setSpan} items={SPANS} />
         <Pills ariaLabel="Event type" value={kind} onChange={setKind} items={kinds} />
       </div>
-      {bad.length > 0 && <Note>NO DATA FROM {bad.map((l) => l.source).join(", ")}. THEIR EVENTS ARE MISSING.</Note>}
+      {bad.length > 0 && <Note>NO DATA FROM {bad.map((l) => l.source).join(", ")}. THEIR EVENTS ARE MISSING.{bad.some((l) => /FRED key/i.test(l.note ?? "")) && <> <a href="/preferences">ADD YOUR FREE FRED KEY</a></>}</Note>}
 
       {loading && !events.length ? <Skeleton rows={5} height={56} />
         : !events.length ? <ErrorState what="CALENDAR" retry={reload} />

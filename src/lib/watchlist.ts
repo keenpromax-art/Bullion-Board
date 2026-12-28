@@ -2263,4 +2263,4 @@ export const WATCHLIST: string[] = [
   "ZYDUSWELL.NS",
 ];
 
-export const DEFAULT_TICKER = "RELIANCE.NS";
+export { DEFAULT_TICKER } from "./defaults";

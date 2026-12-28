@@ -28,12 +28,14 @@ import {
   useCallback, useEffect, useMemo, useRef, useState,
 } from "react";
 import type { ReactNode, RefObject } from "react";
+import { store } from "@/lib/store";
 import { HoverTip, useHoverIndex } from "./charts";
 import {
   COVERAGE_MIN, DEFAULT_TARGET_KEY, EGAP_MIN, FLAT_BAND_PCT, GAP_INTERCEPT, INPUT_CLIP, LEG_BY_KEY,
-  MARKET_GROUP_NOTE, OPENING_TARGETS, PRE_OPEN_LEGS, breadthKeyForTarget, gapBand,
+  MARKET_GROUP_NOTE, MODEL_PROVENANCE, OPENING_TARGETS, PRE_OPEN_LEGS, breadthKeyForTarget, gapBand,
 } from "@/lib/opening";
 import type { LegGroup, LegVote, Score, Verdict } from "@/lib/opening";
+import { userStorage } from "@/lib/profiles";
 
 // ---------------------------------------------------------------------------
 // wire types — the shapes /api/opening and /api/opening/history publish
@@ -66,7 +68,11 @@ export interface ModelWire {
   oosCorr: number; oosCalls: number;
   oosSessions: number; oosSignAgreement: number; oosDirN: number; oosBenchmark: number; oosPrecision: number; oosSpreadPct: number;
   oosBrier: number; oosRmseGainPct: number;
-  previous: { corr: number; rmseGainPct: number; brier: number; calls: number; signAgreement: number };
+  movement: MoveWire;
+  previous: {
+    corr: number; rmseGainPct: number; brier: number; calls: number; signAgreement: number;
+    movement: { calls: number; dayHitPct: number; dayCapturedPct: number };
+  };
   ensembleNote: string;
 }
 export interface IndexWire {
@@ -109,6 +115,8 @@ export interface OpeningSnap {
   model?: ModelWire;
   /** Which Nifty close the legs are measured from, and whether the call is frozen at 09:00. */
   reference?: { niftyCloseDate: string | null; niftyCloseIST: string; frozen: boolean; decisionIST: string };
+  /** The day model — close vs prior close — for a fitted GAP_CALL market; null elsewhere. */
+  day?: DayWire | null;
   confirm?: ConfirmWire | null;
   intraday?: Array<{ time: string; open: number; high: number; low: number; close: number }>;
   caveats?: string[];
@@ -197,6 +205,20 @@ export interface HistoryWire {
   weights: LegEvidenceWire[];
   egapMin: number;
   gateSweep: Array<HeadlineWire & { egapMin: number }>;
+  /** The day model's own walk-forward scorecard; null when too few sessions. */
+  dayModel: (DayBlockWire & {
+    gate: number;
+    inSample: DayBlockWire | null;
+    coefs: Array<{ key: string; label: string; shipped: number; measured: number | null; refit: number | null }>;
+    bands: Array<{ key: string; n: number; residSdShipped: number; residSdMeasured: number | null; driftPct: number | null }>;
+    note: string;
+  }) | null;
+  /** What each published call was worth on price: the day's move and the move after the open. */
+  movement: {
+    gates: MoveRowWire[];
+    legacy: MoveRowWire;
+    note: string;
+  };
   calibration: CalibBucketWire[];
   /**
    * Grading the desk's own published confidence number, out-of-sample. Edge
@@ -291,16 +313,96 @@ export const VERDICT_MEANING: Record<Verdict, string> = {
 };
 
 /** What the verdict means as a position. Same text on both surfaces. */
+export interface DayGateWire { gate: number; calls: number; dirN: number; hitPct: number | null; capturedPct: number | null; totalPct: number }
+export interface DayBlockWire {
+  n: number; from: string;
+  corr: number | null; gapOnlyCorr: number | null; slope: number | null;
+  brier: number; gapOnlyBrier: number; baseBrier: number;
+  rmseModel: number; rmseBase: number; rmseGainPct: number | null;
+  gates: Array<DayGateWire & { gapOnly: DayGateWire }>;
+  buckets: Array<{ label: string; n: number; statedPct: number | null; upPct: number | null }>;
+  calls: { n: number; statedPct: number | null; hitPct: number | null };
+  halves: { first: number | null; second: number | null };
+}
+
+/** /api/opening `day`: the day model's live forecast and its walk-forward record. */
+export interface DayWire {
+  expectedPct: number | null;
+  parts: { intercept: number; gap: number | null; crude: number | null; inr: number | null };
+  sigmaPct: number; probUp: number | null; score: number | null;
+  verdict: Verdict; confidence: number; gate: number; band: string; missing: string[];
+  model: {
+    sessions: number; window: string; oosCorr: number; gapOnlyCorr: number; oosBrier: number; gapOnlyBrier: number;
+    calls: number; hitPct: number; statedPct: number; capturedPct: number; totalPct: number;
+    gapOnlyCalls: number; gapOnlyTotalPct: number; method: string;
+  };
+}
+
+const DAY_TEXT: Record<Verdict, string> = { GREEN: "CLOSE UP", RED: "CLOSE DOWN", FLAT: "NO DAY CALL", NO_DATA: "NO CALL" };
+
+/** The day call: where the session is expected to close, beside the gap call it is built on. */
+export function DayCallCard({ snap }: { snap: OpeningSnap }) {
+  const d = snap.day;
+  if (!d) return null;
+  const prev = snap.index?.prevClose ?? null;
+  const pts = d.expectedPct !== null && prev ? (d.expectedPct / 100) * prev : null;
+  const tone = d.verdict === "GREEN" ? "pos" : d.verdict === "RED" ? "neg" : "";
+  const sgn = (v: number | null) => (v === null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
+  const mdl = d.model;
+  return (
+    <div className="pre-card">
+      <span className="pre-card-h">Day call · where the session closes vs the prior close</span>
+      <div className="cells">
+        <Cell lbl="Day call" val={DAY_TEXT[d.verdict]} sub={`GATE ±${d.gate.toFixed(2)}% ON THE EXPECTED CLOSE`} cls={tone} />
+        <Cell lbl="Expected close" val={sgn(d.expectedPct)} sub={pts === null ? "—" : `${pts >= 0 ? "+" : ""}${pts.toFixed(0)} PTS · σ ${d.sigmaPct.toFixed(2)}%`} cls={toneClass(d.expectedPct)} />
+        <Cell lbl="P(close up)" val={d.probUp === null ? "—" : `${(d.probUp * 100).toFixed(1)}%`} sub={`DAY SCORE ${d.score === null ? "—" : `${d.score >= 0 ? "+" : ""}${d.score.toFixed(3)}`}`} />
+        <Cell lbl="Confidence" val={d.verdict === "NO_DATA" ? "—" : `${(d.confidence * 100).toFixed(1)}%`} sub="P(THIS DAY CALL IS GRADED A HIT)" />
+      </div>
+      <p className="pre-foot" style={{ marginTop: 6 }}>
+        DAY = {sgn(d.parts.intercept)} + GAP PART {sgn(d.parts.gap)} + CRUDE {sgn(d.parts.crude)} + RUPEE {sgn(d.parts.inr)}
+        {d.missing.length ? ` · NO ${d.missing.join(", ")} READING — σ WIDENED` : ""} · BAND {d.band}
+      </p>
+      <p className="pre-foot">
+        WALK-FORWARD, {mdl.sessions} SESSIONS: {mdl.calls} DAY CALLS AT ±{d.gate.toFixed(2)}%, {mdl.hitPct}% CLOSED ON THE CALLED
+        SIDE (STATED {mdl.statedPct}%), +{mdl.totalPct}% OF MOVE CAPTURED vs +{mdl.gapOnlyTotalPct}% FOR THE GAP CALL ALONE ON
+        {" "}{mdl.gapOnlyCalls} CALLS. IT IS NO MORE ACCURATE THAN THE GAP FORECAST (r {mdl.oosCorr} vs {mdl.gapOnlyCorr}) — IT
+        CALLS MORE SESSIONS AT THE SAME HIT RATE, WITH A PROBABILITY CALIBRATED FOR THE CLOSE. FULL SCORECARD ON THE
+        ACCURACY TAB.
+      </p>
+    </div>
+  );
+}
+
+/** One gate's price grading, from /api/opening/history `movement`. */
+export interface MoveRowWire {
+  gate: number; calls: number;
+  dayN: number; dayHitPct: number | null; dayCapturedPct: number | null; gapCapturedPct: number | null;
+  intradayN: number; intradayHitPct: number | null; intradayCapturedPct: number | null;
+}
+
+/** Price-movement track record of a published call (walk-forward). */
+export interface MoveWire {
+  calls: number; dayHitPct: number; dayCapturedPct: number; gapCapturedPct: number;
+  intradayHitPct: number; intradayCapturedPct: number;
+}
+
+const MV = MODEL_PROVENANCE.movement;
+const PRICE_NOTE =
+  `Walk-forward, calls like this closed the session on the called side of the prior close ${MV.dayHitPct}% of the time, ` +
+  `for a mean ${MV.dayCapturedPct.toFixed(2)}% move — and ${MV.gapCapturedPct.toFixed(2)}% of that came in the gap itself. ` +
+  `After the open the move kept going the called way only ${MV.intradayHitPct}% of the time: the edge is the gap, ` +
+  `so it is earned by a position held from the prior close, not by chasing the open.`;
+
 export const ACTION_BY_VERDICT: Record<Verdict, { head: string; short: string; body: string }> = {
   GREEN: {
     head: "GAP-UP BIAS INTO THE OPEN",
     short: "LONG BIAS",
-    body: "The desk expects this index to open above its prior close by at least the gate. That is a view on the first print at the bell, and on nothing after it.",
+    body: `The desk expects this index to open above its prior close by at least the gate. ${PRICE_NOTE}`,
   },
   RED: {
     head: "GAP-DOWN BIAS INTO THE OPEN",
     short: "SHORT BIAS",
-    body: "The desk expects this index to open below its prior close by at least the gate. That is a view on the first print at the bell, and on nothing after it.",
+    body: `The desk expects this index to open below its prior close by at least the gate. ${PRICE_NOTE}`,
   },
   FLAT: {
     head: "NO POSITION",
@@ -580,7 +682,10 @@ export function GapGauge({ egap, gate, realised, span = 1.0 }: {
   // Geometry: 34pt of headroom above the axis for the marker + its label, 14pt
   // of track, 16pt below for the axis captions. The value label sits at
   // AX-18, which must stay positive or the SVG clips the number that matters.
-  const W = 320, H = 62, AX = 34;
+  // The realised caption gets its own 12pt line: most opens land inside the gate,
+  // so on the gate caption's line the two printed over each other.
+  const showReal = realised !== null && realised !== undefined && isFinite(realised) && Math.abs(realised) > 0.001;
+  const W = 320, H = showReal ? 74 : 62, AX = 34;
   // px: percent on the gauge -> x in the viewBox. x1: an x already converted,
   // rounded for the DOM. One conversion, one rounding — passing raw floats into
   // SVG attributes produced 17-digit coordinates and a triangle stretched
@@ -588,7 +693,6 @@ export function GapGauge({ egap, gate, realised, span = 1.0 }: {
   const px = (v: number) => ((Math.max(-span, Math.min(span, v)) + span) / (2 * span)) * W;
   const x1 = (v: number) => v.toFixed(1);
   const colour = toneHex(egap);
-  const showReal = realised !== null && realised !== undefined && isFinite(realised) && Math.abs(realised) > 0.001;
   return (
     <div className="pre-gauge">
       <svg viewBox={`0 0 ${W} ${H}`} role="img"
@@ -630,7 +734,7 @@ export function GapGauge({ egap, gate, realised, span = 1.0 }: {
         {/* The realised marker can land near either end, so its caption is
             clamped inside the viewBox the same way the forecast label is. */}
         {showReal && (
-          <text x={x1(Math.max(36, Math.min(W - 36, px(realised!))))} y={AX + 20} textAnchor="middle" fill="var(--text)" fontSize="9">
+          <text x={x1(Math.max(36, Math.min(W - 36, px(realised!))))} y={AX + 32} textAnchor="middle" fill="var(--text)" fontSize="9">
             {`REALISED ${realised! >= 0 ? "+" : ""}${realised!.toFixed(2)}%`}
           </text>
         )}
@@ -769,10 +873,14 @@ export function DecisionPanel({ snap, density }: { snap: OpeningSnap; density: D
         <span className="pre-cl-v">{fpct(snap.model?.oosBenchmark ?? null, "%")}</span>
         <span className="pre-cl-k">FORECAST r</span>
         <span className="pre-cl-v pos">{snap.model?.oosCorr?.toFixed(2) ?? "—"}</span>
+        <span className="pre-cl-k">DAY ON CALLED SIDE</span>
+        <span className="pre-cl-v pos">{fpct(snap.model?.movement?.dayHitPct ?? null, "%")}</span>
+        <span className="pre-cl-k">AFTER THE OPEN</span>
+        <span className="pre-cl-v">{fpct(snap.model?.movement?.intradayHitPct ?? null, "%")}</span>
         <span className="pre-cl-k">PREVIOUS ENGINE</span>
         <span className="pre-cl-v">{snap.model?.previous ? `r ${snap.model.previous.corr.toFixed(2)} · ${snap.model.previous.calls} CALLS` : "—"}</span>
         <span className="pre-cl-note">
-          SIGN = HIT RATE ON THE {snap.model?.oosDirN ?? "—"} OF {snap.model?.oosCalls ?? "—"} PUBLISHED CALLS WHOSE OPEN WAS NOT FLAT, NOT ALL SESSIONS — MOST SESSIONS OPEN FLAT, SO THE WHOLE-SAMPLE HIT RATE IS NEAR-MEANINGLESS · SAMPLE {snap.model?.sample ?? "—"}
+          SIGN = HIT RATE ON THE {snap.model?.oosDirN ?? "—"} OF {snap.model?.oosCalls ?? "—"} PUBLISHED CALLS WHOSE OPEN WAS NOT FLAT, NOT ALL SESSIONS — MOST SESSIONS OPEN FLAT, SO THE WHOLE-SAMPLE HIT RATE IS NEAR-MEANINGLESS · DAY = CLOSE vs PRIOR CLOSE · AFTER THE OPEN = OPEN → CLOSE, A COIN: THE EDGE IS THE GAP · SAMPLE {snap.model?.sample ?? "—"}
         </span>
       </div>
       <div className="pre-hero-l">
@@ -2020,7 +2128,7 @@ export const TRACK_KEY = "iss.opening.track";
 export function readCaptureLog(): any[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(CAPTURE_KEY);
+    const raw = userStorage.getItem(CAPTURE_KEY);
     const rows = raw ? JSON.parse(raw) : [];
     return Array.isArray(rows) ? rows : [];
   } catch {
@@ -2055,7 +2163,7 @@ export function captureSlot(snap: OpeningSnap): number {
     },
   ];
   try {
-    window.localStorage.setItem(CAPTURE_KEY, JSON.stringify(next));
+    userStorage.setItem(CAPTURE_KEY, JSON.stringify(next));
     return next.length;
   } catch {
     return -1;
@@ -2291,14 +2399,14 @@ export function DeskLive(props: DeskLiveProps) {
   const [track, setTrack] = useState(false);
   useEffect(() => {
     try {
-      if (window.localStorage.getItem(TRACK_KEY) === "1") setTrack(true);
+      if (userStorage.getItem(TRACK_KEY) === "1") setTrack(true);
     } catch {
       /* private mode — the toggle still works, it just will not be remembered */
     }
   }, []);
   useEffect(() => {
     try {
-      window.localStorage.setItem(TRACK_KEY, track ? "1" : "0");
+      userStorage.setItem(TRACK_KEY, track ? "1" : "0");
     } catch {
       /* nothing to do: the desk works without the preference */
     }
@@ -2419,6 +2527,7 @@ export function DeskLive(props: DeskLiveProps) {
             meta={`${snap.target ?? ""}`}
           />
           <DecisionPanel snap={snap} density={density} />
+          <DayCallCard snap={snap} />
           {m && (
             <div className="pre-cols even">
               <div className="pre-card">
@@ -2612,6 +2721,97 @@ export function DeskSkeleton({ density, rows, market, onMarket }: {
           THIS MARKET&apos;S OWN SESSION TAPE.
         </p>
       )}
+    </div>
+  );
+}
+
+/** The desk inside a workspace panel or the phone's desk screen. */
+export function OpeningMini({ symbol }: { symbol: string }) {
+  const [snap, setSnap] = useState<any>(null);
+  const [board, setBoard] = useState<any>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [market, setMarket] = useState<string>(DEFAULT_TARGET_KEY);
+  const [logRows, setLogRows] = useState<any[]>([]);
+  const [logNote, setLogNote] = useState("");
+
+  const pull = useCallback(async (key: string) => {
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await fetch(`/api/opening?market=${encodeURIComponent(key)}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "snapshot failed");
+      setSnap(j);
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const pullBoard = useCallback(async () => {
+    try {
+      const r = await fetch("/api/opening/board");
+      const j = await r.json();
+      if (r.ok) setBoard(j);
+    } catch {
+      /* the rail simply stays empty; the desk is unaffected */
+    }
+  }, []);
+
+  useEffect(() => {
+    const k = store.getOpeningMarket();
+    setMarket(k);
+    setLogRows(readCaptureLog());
+    pull(k);
+    pullBoard();
+  }, [pull, pullBoard]);
+
+  function pickMarket(key: string) {
+    if (key === market) return;
+    store.setOpeningMarket(key);
+    setSnap(null);
+    setMarket(key);
+    pull(key);
+  }
+
+  function logSlot() {
+    if (!snap) return;
+    const n = captureSlot(snap);
+    setLogNote(n < 0 ? "LOG FAILED — STORAGE REFUSED" : `LOGGED ${snap.currentSlot ?? "—"} → ${snap.predict?.verdict ?? "—"}`);
+    if (n >= 0) setLogRows(readCaptureLog());
+    window.setTimeout(() => setLogNote(""), 6000);
+  }
+
+  const stale = !!snap && snap.market?.key !== market;
+
+  return (
+    <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
+      <div className="toolbar">
+        <span className="fn-tag">109 · FNC PRE</span>
+        <a
+          href={`/opening?symbol=${encodeURIComponent(symbol)}`}
+          style={{ fontSize: 12, marginLeft: "auto", whiteSpace: "nowrap" }}
+        >
+          OPEN FULL ↗
+        </a>
+      </div>
+      {logNote && <p className="faint" style={{ fontSize: 10.5, margin: 0 }}>{logNote}</p>}
+      <DeskLive
+        snap={stale ? null : snap}
+        board={board}
+        market={market}
+        onMarket={pickMarket}
+        density="compact"
+        loading={busy}
+        error={err}
+        busy={busy}
+        onRefresh={() => { pull(market); pullBoard(); }}
+        onRetry={() => pull(market)}
+        onLog={logSlot}
+        logRows={logRows}
+      />
     </div>
   );
 }

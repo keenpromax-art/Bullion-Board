@@ -4,18 +4,9 @@
 // and the workspace panel can never render different versions of one.
 
 import { useEffect, useState } from "react";
-import AlertsDesk from "@/components/AlertsDesk";
-import CalendarDesk from "@/components/CalendarDesk";
-import FlowDesk from "@/components/FlowDesk";
-import FundDesk from "@/components/FundDesk";
-import FxDesk from "@/components/FxDesk";
-import MonitorDesk from "@/components/MonitorDesk";
-import NseScreenDesk from "@/components/NseScreenDesk";
-import PortfolioDesk from "@/components/PortfolioDesk";
-import RiskDesk from "@/components/RiskDesk";
-import SourcesDesk from "@/components/SourcesDesk";
-import TearsheetDesk from "@/components/TearsheetDesk";
+import { lazyDesk } from "@/components/lazyDesk";
 import { CommandBar, StatusBar } from "@/components/TerminalChrome";
+import type { BOARD_DESKS } from "@/lib/modules";
 import { store } from "@/lib/store";
 import { funcCode } from "@/lib/terminal";
 import { normalizeTicker } from "@/lib/utils";
@@ -23,24 +14,23 @@ import { DEFAULT_TICKER } from "@/lib/watchlist";
 
 export interface BoardProps { symbol: string; onOpen?: (funcId: string, symbol: string) => void }
 
-const DESKS: Record<string, (p: BoardProps) => JSX.Element> = {
-  "101": PortfolioDesk,
-  "102": AlertsDesk,
-  "133": CalendarDesk,
-  "134": TearsheetDesk,
-  "135": NseScreenDesk,
-  "136": RiskDesk,
-  "137": MonitorDesk,
-  "138": FxDesk,
-  "139": FundDesk,
-  "140": FlowDesk,
-  "141": SourcesDesk,
+const DESKS: Record<(typeof BOARD_DESKS)[number], React.ComponentType<BoardProps>> = {
+  "101": lazyDesk<BoardProps>(() => import("@/components/PortfolioDesk").then((m) => m.default)),
+  "102": lazyDesk<BoardProps>(() => import("@/components/AlertsDesk").then((m) => m.default)),
+  "133": lazyDesk<BoardProps>(() => import("@/components/CalendarDesk").then((m) => m.default)),
+  "134": lazyDesk<BoardProps>(() => import("@/components/TearsheetDesk").then((m) => m.default)),
+  "135": lazyDesk<BoardProps>(() => import("@/components/NseScreenDesk").then((m) => m.default)),
+  "136": lazyDesk<BoardProps>(() => import("@/components/RiskDesk").then((m) => m.default)),
+  "137": lazyDesk<BoardProps>(() => import("@/components/MonitorDesk").then((m) => m.default)),
+  "138": lazyDesk<BoardProps>(() => import("@/components/FxDesk").then((m) => m.default)),
+  "139": lazyDesk<BoardProps>(() => import("@/components/FundDesk").then((m) => m.default)),
+  "140": lazyDesk<BoardProps>(() => import("@/components/FlowDesk").then((m) => m.default)),
+  "141": lazyDesk<BoardProps>(() => import("@/components/SourcesDesk").then((m) => m.default)),
+  "142": lazyDesk<BoardProps>(() => import("@/components/FoPairsDesk").then((m) => m.default)),
 };
 
-export const BOARD_IDS = new Set(Object.keys(DESKS));
-
 export default function BoardDesk({ id, ...p }: BoardProps & { id: string }) {
-  const Desk = DESKS[id];
+  const Desk = DESKS[id as keyof typeof DESKS];
   return Desk ? <Desk {...p} /> : null;
 }
 

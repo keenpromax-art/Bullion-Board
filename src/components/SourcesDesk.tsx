@@ -41,7 +41,7 @@ export default function SourcesDesk({ symbol, onOpen }: { symbol: string; onOpen
         <div className="cell"><div className="lbl">Failing now</div><div className={`val ${failing.length ? "neg" : ""}`}>{failing.length}</div><div className="sub">last answer was an error</div></div>
         <div className="cell"><div className="lbl">Last answer</div><div className="val" style={{ fontSize: 14 }}>{when(newest || null)}</div><div className="sub">any source</div></div>
       </div>
-      <div className="panel panel-glow"><p className="p-head">Read</p><p style={{ margin: 0, fontSize: 13 }}>{!newest ? "NOTHING HAS LOADED IN THIS BROWSER YET. OPEN A DESK AND COME BACK." : failing.length ? `THE LAST REQUEST FAILED FOR ${failing.slice(0, 6).map((r) => r.code).join(", ")}${failing.length > 6 ? ` AND ${failing.length - 6} MORE` : ""}. THEIR FIGURES MAY BE MISSING.` : "EVERY SOURCE USED IN THIS BROWSER ANSWERED THE LAST TIME IT WAS ASKED."}</p></div>
+      <div className="panel panel-glow"><p className="p-head">Read</p><p style={{ margin: 0, fontSize: 13 }}>{failing.length ? `THE LAST REQUEST FAILED FOR ${failing.slice(0, 6).map((r) => r.code).join(", ")}${failing.length > 6 ? ` AND ${failing.length - 6} MORE` : ""}. THEIR FIGURES MAY BE MISSING.` : !newest ? "NOTHING HAS LOADED IN THIS BROWSER YET. OPEN A DESK AND COME BACK." : "EVERY SOURCE USED IN THIS BROWSER ANSWERED THE LAST TIME IT WAS ASKED."}</p></div>
       <div className="panel">
         <p className="p-head">By desk</p>
         <div className="toolbar" style={{ flexWrap: "wrap", marginBottom: 8 }}>

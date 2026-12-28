@@ -40,7 +40,6 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
       setVerdict({ ok: false, verdict: "UNREACHABLE", detail: e?.message ?? "Request failed." });
     } finally { setTesting(false); }
   }
-  const [fserver, setFserver] = useState<{ hasServerKey: boolean } | null>(null);
   const [explTrigger, setExplTrigger] = useState<"hover+click" | "click" | "off">("click");
   const [explAI, setExplAI] = useState(true);
   const [explCacheSize, setExplCacheSize] = useState(0);
@@ -70,7 +69,6 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
       .then((r) => r.json())
       .then(setVerdict)
       .catch(() => {});
-    fetch("/api/macro/key").then((r) => r.json()).then(setFserver).catch(() => {});
   }, []);
 
   function save() {
@@ -117,10 +115,10 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
         </div>
         <div className="cell">
           <div className="lbl">FRED</div>
-          <div className={`val ${fkey || fserver?.hasServerKey ? "pos" : ""}`} style={{ fontSize: 14 }}>
-            {fkey ? "● SET" : fserver?.hasServerKey ? "● SRV" : "○ OFF"}
+          <div className={`val ${fkey ? "pos" : ""}`} style={{ fontSize: 14 }}>
+            {fkey ? "● SET" : "○ NO KEY"}
           </div>
-          <div className="sub">macro upgrade</div>
+          <div className="sub">your own key</div>
         </div>
       </div>
 
@@ -173,15 +171,15 @@ const [server, setServer] = useState<{ hasServerKey: boolean; model: string } | 
       </div>
       <div className="faint" style={{ fontSize: 10.5 }}>
         {free.length} FREE MODELS · {live ? "LIVE FROM OPENROUTER" : modelsLoading ? "LOADING CATALOGUE…" : "OFFLINE SNAPSHOT"}
-        {live ? " · REFRESHED DAILY" : ""}
+        {live ? " · REFRESHED EVERY 6 HOURS" : ""}
       </div>
 
       <label style={{ display: "grid", gap: 6, fontSize: 11, color: "var(--sub)" }}>
-        YOUR FRED KEY (OPTIONAL — MACRO SEARCH + TITLES)
+        YOUR FRED KEY (FREE — NEEDED FOR MACRO DATA)
         <input
           className="box" value={fkey} onChange={(e) => setFkey(e.target.value)}
-          placeholder="32-char key (BLANK = SERVER DEFAULT)" type="password" spellCheck={false} autoComplete="off"
-          aria-label="FRED API key override"
+          placeholder="32-character key" type="password" spellCheck={false} autoComplete="off"
+          aria-label="Your FRED key"
         />
       </label>
 

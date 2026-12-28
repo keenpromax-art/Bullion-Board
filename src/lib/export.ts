@@ -39,7 +39,7 @@ export function parseCell(v: unknown): { num: number; pct: boolean } | null {
 
 // A spreadsheet runs text that starts with = + - @ as a formula. News titles
 // and typed notes reach these files, so such text gets a leading apostrophe.
-function safeText(v: unknown): string {
+export function safeText(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "number") return isFinite(v) ? String(v) : "";
   const s = String(v);
@@ -59,7 +59,12 @@ export function toCSV(t: ExportTable): string {
 }
 
 export function toTSV(t: ExportTable): string {
-  const esc = (v: unknown) => safeText(v).replace(/[\t\r\n]+/g, " ");
+  // A spreadsheet drops one pair of quotes around a pasted cell, which would
+  // bare a formula inside them, so a cell that opens with a quote is escaped.
+  const esc = (v: unknown) => {
+    const s = safeText(v).replace(/[\t\r\n]+/g, " ");
+    return s.startsWith('"') ? `"${s.replace(/"/g, '""')}"` : s;
+  };
   return [t.head, ...t.rows, [], ...footer(t)].map((r) => r.map(esc).join("\t")).join("\n");
 }
 

@@ -22,7 +22,7 @@ import {
 } from "@/lib/terminal/commandParser";
 import type { LinkGroup } from "@/lib/terminal/workspaceStore";
 import { useClock } from "@/components/TerminalChrome";
-import { toggleAIChat } from "@/components/AIChat";
+import { toggleAIChat } from "@/components/RootServices";
 
 const TICKER_RE = /^[A-Z0-9&.=\-^]+(\.(NS|BO))?$/;
 
@@ -34,8 +34,8 @@ export default function CommandLine({
 }: {
   focusedLabel: string;
   feedOk: boolean | null;
-  onSubmit: (ticker: string | null, funcId: string | null, openNew: boolean, raw: string, special: SpecialCommand, group: LinkGroup | 0 | null) => void;
-  inputRef: React.RefObject<HTMLInputElement>;
+  onSubmit: (ticker: string | null, funcId: string | null, openNew: boolean, raw: string, special: SpecialCommand, group: LinkGroup | 0 | null, inChain?: boolean) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const [cmd, setCmd] = useState("");
   const [hist, setHist] = useState<string[]>([]);
@@ -143,7 +143,7 @@ export default function CommandLine({
       const bad = badStep(steps);
       if (bad || steps.length > MAX_STEPS) { setNote(bad ? `STEP NOT UNDERSTOOD: ${bad}` : `AT MOST ${MAX_STEPS} STEPS`); bump("err"); return; }
       setHist(pushHistory(hist, raw)); setHistIdx(-1); setHi(0); setCmd(""); bump("ok");
-      for (const s of steps) { const q = parseTerminalCommand(s); onSubmit(q.ticker, q.funcId, q.openNew, s, q.special, q.special ? null : q.group); }
+      steps.forEach((s, i) => { const q = parseTerminalCommand(s); onSubmit(q.ticker, q.funcId, q.openNew, s, q.special, q.special ? null : q.group, i > 0); });
       return;
     }
     const p = parseTerminalCommand(raw, shiftNew);
@@ -183,7 +183,7 @@ export default function CommandLine({
       const sym = parts.length > 0 && hasSym ? first : "";
       setCmd(sym ? `${sym} ${r.fn.code} ` : `${r.fn.code} `);
     }
-    (effectiveRef as React.RefObject<HTMLInputElement>).current?.focus();
+    (effectiveRef as React.RefObject<HTMLInputElement | null>).current?.focus();
     setHi(0);
   }
 
@@ -247,7 +247,7 @@ export default function CommandLine({
       if (showHelp) { setShowHelp(false); return; }
       setCmd("");
       setHistIdx(-1);
-      (effectiveRef as React.RefObject<HTMLInputElement>).current?.blur();
+      (effectiveRef as React.RefObject<HTMLInputElement | null>).current?.blur();
       return;
     }
     if (e.key === "Tab" && open && rows.length > 0) {

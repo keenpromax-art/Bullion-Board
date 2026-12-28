@@ -20,6 +20,7 @@ import {
 } from "@/lib/terminal/workspaceStore";
 import { installShortcuts } from "@/lib/terminal/keyboardShortcuts";
 import { FUNCTION_KEY_MAP } from "@/lib/terminal/functionKeyMap";
+import { userStorage } from "@/lib/profiles";
 
 const LASTFUNC_KEY = "bb.workspace.lastFunc";
 const DEFAULT_OVERVIEW = "DIR";
@@ -27,13 +28,13 @@ const DEFAULT_OVERVIEW = "DIR";
 function readLastFunc(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = window.localStorage.getItem(LASTFUNC_KEY);
+    const raw = userStorage.getItem(LASTFUNC_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch { return {}; }
 }
 
 function writeLastFunc(m: Record<string, string>) {
-  try { window.localStorage.setItem(LASTFUNC_KEY, JSON.stringify(m)); } catch { /* ignore */ }
+  try { userStorage.setItem(LASTFUNC_KEY, JSON.stringify(m)); } catch { /* ignore */ }
 }
 
 function Inner() {
@@ -87,7 +88,8 @@ function Inner() {
         if (s.panels.length >= MAX_PANELS) {
           // At the 4-panel cap a deep link reuses the focused panel.
           const target = s.focusedId ?? s.panels[0]?.id;
-          s = { ...s, panels: s.panels.map((p) => (p.id === target ? { ...p, funcId: np.funcId, symbol: np.symbol, task: np.task } : p)), focusedId: target, dirty: true };
+          const was = s.panels.find((p) => p.id === target);
+          s = { ...s, panels: was ? replacePanel(s.panels, was.id, { ...was, funcId: np.funcId, symbol: np.symbol, task: np.task }) : s.panels, focusedId: target, dirty: true };
         } else {
           s = { ...s, panels: [...s.panels, np], focusedId: np.id, dirty: true };
         }
@@ -188,14 +190,18 @@ function Inner() {
     setShell({ ...shell, desktops, names, idx });
   }
 
-  const applyCommand = useCallback((ticker: string | null, funcId: string | null, openNew: boolean, group: LinkGroup | 0 | null = null) => {
-    patchActive((prev) => {
+  const applyCommand = useCallback((ticker: string | null, funcId: string | null, openNew: boolean, group: LinkGroup | 0 | null = null, inChain = false) => {
+    patchActive((cur) => {
+      // At the cap, a later step of a chain takes the next panel along, so it
+      // does not overwrite what the step before it opened.
+      const at = inChain && openNew && cur && cur.panels.length >= MAX_PANELS ? cur.panels.findIndex((p) => p.id === cur.focusedId) : -1;
+      const prev = cur && at >= 0 ? { ...cur, focusedId: cur.panels[(at + 1) % cur.panels.length].id } : cur;
       if (!prev) return prev;
       // Resolve defaults.
       let t = ticker;
       let f = funcId;
       const focusPanel = prev.panels.find((p) => p.id === prev.focusedId);
-      const focusSym = focusPanel?.symbol;
+      const focusSym = cur?.panels.find((p) => p.id === cur.focusedId)?.symbol; // a step with no ticker keeps the last one
       // G1–G4 / G0 alone: link or unlink the focused panel.
       if (group !== null && !t && !f) {
         if (!focusPanel) return prev;
@@ -329,7 +335,7 @@ function Inner() {
       <CommandLine
         focusedLabel={focusTag}
         feedOk={feedOk}
-        onSubmit={(t, f, openNew, _raw, special, group) => {
+        onSubmit={(t, f, openNew, _raw, special, group, inChain) => {
           if (special === "MENU") {
             // BBG MENU key: back to the function directory (in place,
             // or a new panel with Shift+Enter / trailing NEW).
@@ -372,7 +378,7 @@ function Inner() {
             });
             return;
           }
-          applyCommand(t, f, openNew, group);
+          applyCommand(t, f, openNew, group, inChain);
         }}
         inputRef={cmdRef}
       />

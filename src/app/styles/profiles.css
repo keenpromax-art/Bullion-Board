@@ -1,0 +1,45 @@
+/* The profile picker and the PROFILES settings block. Both are used on the
+   terminal and on the phone, so they style themselves with theme tokens only. */
+
+/* Set by the boot script in layout.tsx until ProfileGate decides, so nothing of
+   the last person's screen is painted. */
+html[data-locked] body { visibility: hidden; }
+html[data-locked] .pf-gate { visibility: visible; }
+
+.pf-gate {
+  position: fixed; inset: 0; z-index: 1000; overflow: auto; display: grid; place-items: center;
+  padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  background: var(--bg); color: var(--text); font-family: var(--mono);
+}
+.pf-card { width: 100%; max-width: 380px; }
+.pf-brand { margin: 0 0 18px; color: var(--amber); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; }
+.pf-title { margin: 0 0 16px; font-size: 18px; font-weight: 600; letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.pf-list { display: grid; gap: 8px; }
+.pf-who {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px; text-align: left;
+  background: var(--panel); border: 1px solid var(--grid); border-radius: 3px; color: var(--text);
+  font: inherit; font-size: 14px; cursor: pointer;
+}
+.pf-who:hover, .pf-who:focus-visible { border-color: var(--amber); }
+.pf-badge {
+  flex: none; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--grid);
+  border-radius: 3px; color: var(--amber); font-size: 13px; font-weight: 700;
+}
+.pf-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pf-new { color: var(--sub); border-style: dashed; }
+.pf-tag { color: var(--sub); font-size: 11px; letter-spacing: 0.08em; }
+
+.pf-form { display: grid; gap: 10px; max-width: 380px; }
+.pf-form button, .pf-form .box { min-height: 44px; }
+.pf-form .box { width: 100%; font-size: 16px; } /* below 16px iOS zooms the page */
+.pf-form .pf-pin { letter-spacing: 0.4em; }
+.pf-label { display: grid; gap: 6px; color: var(--sub); font-size: 12px; overflow-wrap: anywhere; }
+.pf-msg { margin: 0; color: var(--amber); font-size: 12px; }
+.pf-msg:empty { display: none; }
+.pf-note { margin: 0; color: var(--sub); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.pf-form .pf-link { background: none; border: 0; color: var(--sub); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+
+.pf-panel { display: grid; gap: 10px; }
+.pf-now { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.pf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 1023px) { .pf-actions button { min-height: 44px; } }

@@ -3,9 +3,9 @@
 // Uses localStorage so it works on Vercel (serverless has no local disk).
 
 import type { Note } from "./types";
-import { DEFAULT_TARGET_KEY } from "./opening";
-import { DEFAULT_TICKER } from "./watchlist";
+import { DEFAULT_MODEL, DEFAULT_TARGET_KEY, DEFAULT_TICKER } from "./defaults";
 import { normalizeAlerts, type Alert } from "./alerts";
+import { userStorage } from "@/lib/profiles";
 
 
 const K = {
@@ -39,7 +39,7 @@ const EXPLAIN_CACHE_TTL = 24 * 60 * 60 * 1000; // 24h for read: entries
 function readExplainCache(): Map<string, ExplainCacheEntry> {
   if (typeof window === "undefined") return new Map();
   try {
-    const raw = window.localStorage.getItem(K.explainCache);
+    const raw = userStorage.getItem(K.explainCache);
     if (!raw) return new Map();
     const arr = JSON.parse(raw) as [string, ExplainCacheEntry][];
     return new Map(arr);
@@ -67,7 +67,7 @@ function writeExplainCache(m: Map<string, ExplainCacheEntry>): void {
         else break;
       }
     }
-    window.localStorage.setItem(K.explainCache, JSON.stringify([...m.entries()]));
+    userStorage.setItem(K.explainCache, JSON.stringify([...m.entries()]));
   } catch { /* quota */ }
 }
 
@@ -77,7 +77,7 @@ const inFlightExplain = new Map<string, Promise<string>>();
 function read<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = userStorage.getItem(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -88,7 +88,7 @@ function read<T>(key: string, fallback: T): T {
 function write(key: string, val: unknown): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(val));
+    userStorage.setItem(key, JSON.stringify(val));
   } catch {
     /* quota — ignore */
   }
@@ -161,7 +161,7 @@ export const store = {
   setORKey(k: string): void {
     write(K.orKey, k);
   },
-  getORModel(fallback = "nvidia/nemotron-3-super-120b-a12b:free"): string {
+  getORModel(fallback = DEFAULT_MODEL): string {
     return read<string>(K.orModel, fallback);
   },
   setORModel(m: string): void {
@@ -187,7 +187,7 @@ export const store = {
   setMacroExtra(ids: string[]): void {
     write(K.macroExtra, ids);
   },
-  getExplainerModel(fallback = "nvidia/nemotron-3-super-120b-a12b:free"): string {
+  getExplainerModel(fallback = DEFAULT_MODEL): string {
     return read<string>(K.explainerModel, fallback);
   },
   setExplainerModel(m: string): void {
@@ -230,7 +230,7 @@ export const store = {
   },
   clearExplainCache(): void {
     if (typeof window === "undefined") return;
-    try { window.localStorage.removeItem(K.explainCache); } catch { /* noop */ }
+    try { userStorage.removeItem(K.explainCache); } catch { /* noop */ }
   },
   getExplainCacheSize(): number {
     return readExplainCache().size;
@@ -263,4 +263,10 @@ export const store = {
   setTradePlanEnabled(v: boolean): void {
     write(K.tradePlanEnabled, v);
   },
+};
+
+/** The reader's FRED key travels in a header, never in an address that gets logged. */
+export const fredHeaders = (): Record<string, string> => {
+  const k = store.getFredKey();
+  return k ? { "x-fred-key": k } : {};
 };

@@ -5,6 +5,12 @@
 //             the portfolio basket and the per-pair out-of-sample book.
 //   pair      one pair in full: walk-forward vs the static v1 baseline, the
 //             z / spread / hedge tapes and the equity curves.
+//   fo        every pair among India's option tickers that passes the option-pairs
+//             screen (desk FOP), with how its gap is moving. ?scope=all adds the
+//             pairs that failed, each with its reason.
+//   folive    the last price of every option ticker; with ?a=&b= one pair's day,
+//             minute by minute. Polled by FOP while its LIVE switch is on.
+//   fopair    two years of one option pair's gap and prices.
 //   sectors   the same radar restricted to one sector — the desk's universe
 //             pill calls this so a scan is not always the whole book.
 //
@@ -15,7 +21,7 @@
 // which side of it a number is on.
 
 import { NextRequest, NextResponse } from "next/server";
-import { fetchHistoryTick } from "@/lib/yahoo";
+import { fetchHistoryTick, fetchSpark } from "@/lib/yahoo";
 import type { LiveTick } from "@/lib/yahoo";
 import { normalizeTicker } from "@/lib/utils";
 import {
@@ -39,6 +45,9 @@ import {
   type PriceBars,
 } from "@/lib/pairsResearch";
 import type { WFResult } from "@/lib/pairs";
+import { FO_INDICES, logBook, movementOf, pairSeries, refitPair, screenFoPairs, together, zAt, type FoIntraday, type FoQuote, type FoQuotes, type FoScreen, type FoSymbol } from "@/lib/foPairs";
+import { NB_FO209 } from "@/lib/nbFo";
+import { NB_SECTOR_MAP } from "@/lib/nbSector";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -372,9 +381,115 @@ function scanQuality(
   };
 }
 
-export async function GET(req: NextRequest, ctx: { params: { kind: string } }) {
-  const kind = (ctx.params.kind || "").toLowerCase();
+// ------------------------------------------------------------- option pairs
+
+/** The 209 stocks and 5 indices with listed options in India. */
+const FO_UNIVERSE: FoSymbol[] = [
+  ...FO_INDICES,
+  ...NB_FO209.map((symbol) => ({ symbol, label: bare(symbol), sector: NB_SECTOR_MAP[symbol] ?? "Others" })),
+];
+/** Below this share of tickers the list would be missing pairs without saying so. */
+const FO_MIN_READ = 0.9;
+/** The screen only changes when a new close settles, so it is kept until one does. */
+let foScreen: { key: string; screen: FoScreen } | null = null;
+
+/** Drop today's bar while the session runs: pairs are tested on settled closes. */
+function settledBars(bars: Map<string, PriceBars>): Map<string, PriceBars> {
+  const now = Math.floor(Date.now() / 1000);
+  if (!sessionWindowOpen(now)) return new Map([...bars].map(([s, v]) => [s, v.slice()]));
+  const today = istDate(now);
+  return new Map([...bars].map(([s, v]) => [s, v.filter((b) => b.date < today)]));
+}
+
+/** Six significant figures is more than the desk shows, and halves the payload. */
+const sig = (_: string, v: unknown) => (typeof v === "number" && !Number.isInteger(v) ? Number(v.toPrecision(6)) : v);
+const foJson = (body: unknown) => new NextResponse(JSON.stringify(body, sig), { headers: { "content-type": "application/json" } });
+
+async function foPairs(all: boolean) {
+  const { bars, ticks, failed } = await loadCloses(FO_UNIVERSE.map((s) => s.symbol));
+  if (bars.size < FO_UNIVERSE.length * FO_MIN_READ) {
+    return fail("fo", `ONLY ${bars.size} OF ${FO_UNIVERSE.length} OPTION TICKERS ANSWERED, TOO FEW TO LIST PAIRS${failed[0] ? ` (${failed[0].why})` : ""}. TRY AGAIN IN A MINUTE.`);
+  }
+  const settled = settledBars(bars);
+  const live = await overlaySafe(bars, ticks);
+  const key = [...settled].map(([s, v]) => `${s}${v.length}${v[v.length - 1]?.date}${v[v.length - 1]?.close}`).sort().join();
+  if (foScreen?.key !== key) foScreen = { key, screen: screenFoPairs(FO_UNIVERSE, settled) };
+  const { pairs, ...rest } = foScreen.screen;
+  const count = (t: string) => pairs.filter((p) => p.tier === t).length;
+  const book = logBook(bars, 90);
+  const rows = pairs.filter((p) => all || p.tier !== "NONE" || together(p)).map((p) => {
+    const mv = movementOf(p, book);
+    return { ...p, mv: mv && p.tier === "NONE" && !together(p) ? { ...mv, tail: mv.tail.filter((_, i) => i % 4 === 3) } : mv };
+  });
+  return foJson({
+    ok: true, kind: "fo", ...rest, rows,
+    counts: { strong: count("STRONG"), recent: count("RECENT"), near: count("NEAR"), together: pairs.filter(together).length },
+    live: { applied: live.applied, partial: live.partial, sessionDate: live.sessionDate },
+    tick: ticks.size ? Math.max(...[...ticks.values()].map((t) => t.epoch)) : null,
+  });
+}
+
+/** Every reader polling at once shares one answer this old. */
+const LIVE_TTL_MS = 10_000;
+let foLive: { ts: number; body: Promise<FoQuotes> } | null = null;
+
+async function readQuotes(): Promise<FoQuotes> {
+  const spark = await fetchSpark(FO_UNIVERSE.map((s) => s.symbol), "1d", "1d");
+  const quotes: Record<string, FoQuote> = {};
+  let at: number | null = null;
+  for (const [s, v] of spark) {
+    quotes[s] = [v.price, v.epoch, v.prev];
+    if (!at || v.epoch > at) at = v.epoch;
+  }
+  if (!at) throw new Error("NO LIVE PRICES CAME BACK.");
+  const now = Math.floor(Date.now() / 1000);
+  return { quotes, at, open: sessionWindowOpen(now) && istDate(at) === istDate(now) };
+}
+
+async function foLiveAll() {
+  if (!foLive || Date.now() - foLive.ts > LIVE_TTL_MS) foLive = { ts: Date.now(), body: readQuotes() };
+  const mine = foLive;
+  try {
+    return NextResponse.json({ ok: true, kind: "folive", ...(await mine.body) });
+  } catch {
+    if (foLive === mine) foLive = null;
+    return fail("folive", "LIVE PRICES DID NOT ANSWER.");
+  }
+}
+
+async function foLivePair(a: string, b: string) {
+  if (!isFoPair(a, b)) return fail("folive", FO_PAIR_ONLY);
+  const [{ bars }, spark] = await Promise.all([loadCloses([a, b]), fetchSpark([a, b], "1d", "1m").catch(() => null)]);
+  const fit = refitPair(a, b, settledBars(bars)), qa = spark?.get(a), qb = spark?.get(b);
+  if (!fit || !qa?.prev || !qb?.prev) return fail("folive", "NO MINUTE PRICES FOR THIS PAIR RIGHT NOW.");
+  const other = new Map(qb.points), day: FoIntraday = { time: [], a: [], b: [], gap: [] };
+  for (const [t, x] of qa.points) {
+    const y = other.get(t);
+    if (y === undefined) continue;
+    day.time.push(t); day.a.push((x / qa.prev - 1) * 100); day.b.push((y / qb.prev - 1) * 100);
+    day.gap.push((Math.exp(zAt(fit, x, y) * fit.sd) - 1) * 100);
+  }
+  return day.time.length > 1 ? foJson({ ok: true, kind: "folive", day }) : fail("folive", "NO MINUTE PRICES FOR THIS PAIR RIGHT NOW.");
+}
+
+const FO_PAIR_ONLY = "BOTH TICKERS MUST BE DIFFERENT INDIAN OPTION TICKERS.";
+const isFoPair = (a: string, b: string) => a !== b && [a, b].every((x) => FO_UNIVERSE.some((s) => s.symbol === x));
+
+async function foPair(a: string, b: string) {
+  if (!isFoPair(a, b)) return fail("fopair", FO_PAIR_ONLY);
+  const { bars, ticks } = await loadCloses([a, b]);
+  const fit = refitPair(a, b, settledBars(bars));
+  await overlaySafe(bars, ticks);
+  const series = fit && pairSeries(fit, logBook(bars));
+  return series ? foJson({ ok: true, kind: "fopair", series }) : fail("fopair", "NOT ENOUGH SHARED PRICE HISTORY FOR THIS PAIR RIGHT NOW.");
+}
+
+export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
+  const kind = ((await ctx.params).kind || "").toLowerCase();
   const sp = req.nextUrl.searchParams;
+  if (kind === "fo") return foPairs(sp.get("scope") === "all");
+  if (kind === "folive") return sp.has("a") ? foLivePair(sp.get("a") ?? "", sp.get("b") ?? "") : foLiveAll();
+  if (kind === "fopair") return foPair(sp.get("a") ?? "", sp.get("b") ?? "");
   const sector = canonicalSector(sp.get("sector"));
   if (!sector) {
     return fail(kind, `UNKNOWN SECTOR "${sp.get("sector") ?? ""}". VALID: ALL, ${SECTOR_KEYS.join(", ")}.`);
@@ -544,5 +659,5 @@ export async function GET(req: NextRequest, ctx: { params: { kind: string } }) {
     return NextResponse.json(body);
   }
 
-  return fail(kind, `UNKNOWN KIND "${kind.toUpperCase()}". VALID: RADAR, SECTORS, PAIR.`);
+  return fail(kind, `UNKNOWN KIND "${kind.toUpperCase()}". VALID: RADAR, SECTORS, PAIR, FO, FOPAIR, FOLIVE.`);
 }

@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
-import { fredKey, fredObservations } from "@/lib/fred";
+import { NextRequest } from "next/server";
+import { fredObservations } from "@/lib/fred";
+import { orGap, withFred } from "@/lib/fredRoute";
 
-// Economic Forecasts (ECFC): annual history from keyless FRED CSVs +
-// forward medians from FOMC SEP (needs FRED key). Clicking a table row
+// Economic Forecasts (ECFC): annual history from FRED + forward
+// medians from FOMC SEP. Clicking a table row
 // graphs that indicator (client side).
 
 interface HistDef { key: string; label: string; unit: string; id: string; mode: "yoy" | "avg" | "avgK" }
@@ -104,42 +105,22 @@ const COUNTRIES: CountryCfg[] = [
   },
 ];
 
-interface Obs { date: string; v: number }
-
-async function fetchCSV(id: string): Promise<Obs[]> {
-  const r = await fetch(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`, {
-    headers: { "User-Agent": "Mozilla/5.0" },
-    next: { revalidate: 43200 },
-  });
-  if (!r.ok) throw new Error(`fred ${id} ${r.status}`);
-  const text = await r.text();
-  const obs: Obs[] = [];
-  for (const line of text.split("\n").slice(1)) {
-    const [d, v] = line.trim().split(",");
-    if (!d || v === undefined) continue;
-    const n = Number(v);
-    if (d.length >= 8 && isFinite(n)) obs.push({ date: d.slice(0, 10), v: n });
-  }
-  return obs;
-}
-
 export async function GET(req: NextRequest) {
-  const key = fredKey(req.nextUrl.searchParams.get("fkey"));
   const slug = (req.nextUrl.searchParams.get("country") || "us").trim().toLowerCase();
   const country = COUNTRIES.find((c) => c.slug === slug) ?? COUNTRIES[0];
   const HIST = country.hist;
   const FROM = 2015;
-  try {
+  return withFred(req, HIST.length + (country.sep ? SEP.length : 0), async (key) => {
     const hists = await Promise.all(
       HIST.map(async (h) => {
         try {
-          const obs = await fetchCSV(h.id);
+          const obs = await fredObservations(h.id, key, { from: `${FROM - 1}-01-01` });
           const byYear = new Map<number, number[]>();
           for (const o of obs) {
             const y = Number(o.date.slice(0, 4));
             if (y < FROM - 1) continue;
             if (!byYear.has(y)) byYear.set(y, []);
-            byYear.get(y)!.push(o.v);
+            byYear.get(y)!.push(o.value);
           }
           const avg = (y: number): number | null => {
             const a = byYear.get(y);
@@ -157,8 +138,8 @@ export async function GET(req: NextRequest) {
             }
           }
           return { key: h.key, hist };
-        } catch {
-          return { key: h.key, hist: {} as Record<string, number> };
+        } catch (e: unknown) {
+          return orGap({ key: h.key, hist: {} as Record<string, number> })(e);
         }
       })
     );
@@ -169,11 +150,11 @@ export async function GET(req: NextRequest) {
     let fwdNote = "";
     if (!country.sep) {
       fwdNote = "HISTORY ONLY — SEP IS US-ONLY";
-    } else if (key) {
+    } else {
       await Promise.all(
         SEP.map(async (s) => {
           try {
-            const obs = await fredObservations(s.id, key, 40);
+            const obs = await fredObservations(s.id, key, { limit: 40 });
             const perYear = new Map<number, number>();
             for (const o of obs) {
               const y = Number(o.date.slice(0, 4));
@@ -184,12 +165,10 @@ export async function GET(req: NextRequest) {
             [...perYear.entries()].sort((a, b) => a[0] - b[0]).forEach(([y, v]) => {
               fwd[s.key][y] = Math.round(v * 100) / 100;
             });
-          } catch { /* series skipped */ }
+          } catch (e: unknown) { orGap(null)(e); }
         })
       );
       fwdNote = "FWD = FOMC SEP MEDIAN (LATEST VINTAGE)";
-    } else {
-      fwdNote = "FWD NEEDS FRED KEY — HISTORY ONLY";
     }
 
     const histYears = Array.from(new Set(hists.flatMap((h) => Object.keys(h.hist).map(Number)))).sort((a, b) => a - b);
@@ -203,12 +182,10 @@ export async function GET(req: NextRequest) {
     const foot = country.sep
       ? "HIST = ANNUAL AVG OF FRED OBS (YOY WHERE MARKED). F = FOMC SEP MEDIAN, LATEST VINTAGE — NOT A CONSENSUS SURVEY."
       : "HIST = ANNUAL AVG OF FRED OBS (YOY WHERE MARKED). NO FWD — FOMC SEP IS US-ONLY.";
-    return NextResponse.json({
+    return {
       country: country.slug, countryLabel: country.label,
       countries: COUNTRIES.map((c) => ({ slug: c.slug, label: c.label })),
-      from: FROM, histYears, fwdYears, lastHist, rows, fwdNote, foot, keyed: !!key,
-    });
-  } catch (e: unknown) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "forecasts failed", rows: [] }, { status: 502 });
-  }
+      from: FROM, histYears, fwdYears, lastHist, rows, fwdNote, foot,
+    };
+  });
 }

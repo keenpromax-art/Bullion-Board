@@ -108,15 +108,15 @@ export default function UniverseDesk() {
             <input style={{ ...ctl, width: 180 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="SYMBOL / NAME…" />
             <button className="btn" type="submit">SCAN</button>
           </form>
-          <select style={ctl} value={region} onChange={(e) => { setRegion(e.target.value); setPage(1); }}>
+          <select aria-label="Region" style={ctl} value={region} onChange={(e) => { setRegion(e.target.value); setPage(1); }}>
             <option value="">REGION: ALL</option>
             {facetEdges(facets?.r)}
           </select>
-          <select style={ctl} value={sector} onChange={(e) => { setSector(e.target.value); setPage(1); }}>
+          <select aria-label="Sector" style={ctl} value={sector} onChange={(e) => { setSector(e.target.value); setPage(1); }}>
             <option value="">SECTOR: ALL</option>
             {facetEdges(facets?.s)}
           </select>
-          <select style={ctl} value={exch} onChange={(e) => { setExch(e.target.value); setPage(1); }}>
+          <select aria-label="Exchange" style={ctl} value={exch} onChange={(e) => { setExch(e.target.value); setPage(1); }}>
             <option value="">EXCH: ALL</option>
             {facetEdges(facets?.e)}
           </select>

@@ -2,8 +2,9 @@
 
 import { ReadNoteGate } from "@/components/DeskPlanGate";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { chatComplete, streamChat, aiSystem } from "@/lib/ai";
+import { chatComplete, streamChat, aiSystem, untrusted } from "@/lib/ai";
 import { store } from "@/lib/store";
+import { userStorage } from "@/lib/profiles";
 
 /* ---------------- wikipedia ---------------- */
 
@@ -45,7 +46,7 @@ export function WikiDesk() {
     try {
       const txt = await chatComplete([
         { role: "system", content: aiSystem.financeLens() },
-        { role: "user", content: `ARTICLE: ${article.title}\n${article.intro.slice(0, 2000)}\nTASK: FINANCE LENS — WHAT A TRADER MUST KNOW IN 5 LINES + 1 RISK. USE ONLY ARTICLE FACTS.` },
+        { role: "user", content: `${untrusted("ARTICLE", `${article.title}\n${article.intro}`, 2200)}\nTASK: FINANCE LENS — WHAT A TRADER MUST KNOW IN 5 LINES + 1 RISK. USE ONLY ARTICLE FACTS.` },
       ], { apiKey: store.getORKey(), model: store.getORModel() });
       setAiOut(txt);
     } catch (e: any) {
@@ -112,7 +113,7 @@ const BIBLE_TRANS = [
 
 function storedTrans(): string {
   if (typeof window === "undefined") return "KJV";
-  const t = window.localStorage.getItem("iss.bible.trans") ?? "KJV";
+  const t = userStorage.getItem("iss.bible.trans") ?? "KJV";
   return BIBLE_TRANS.some((x) => x.id === t) ? t : "KJV";
 }
 
@@ -152,7 +153,7 @@ export function BibleDesk() {
 
   function pickTrans(t: string) {
     setTrans(t);
-    try { window.localStorage.setItem("iss.bible.trans", t); } catch { /* quota */ }
+    try { userStorage.setItem("iss.bible.trans", t); } catch { /* quota */ }
     load(book, chapter, t);
   }
 
@@ -184,10 +185,10 @@ export function BibleDesk() {
           <select className="box" value={trans} onChange={(e) => pickTrans(e.target.value)} aria-label="Translation">
             {BIBLE_TRANS.map((t) => <option key={t.id} value={t.id}>{t.id} · {t.name}</option>)}
           </select>
-          <select className="box" value={book} onChange={(e) => { const b = Number(e.target.value); setBook(b); setChapter(1); load(b, 1); }}>
+          <select className="box" aria-label="Book" value={book} onChange={(e) => { const b = Number(e.target.value); setBook(b); setChapter(1); load(b, 1); }}>
             {books.map((b) => <option key={b.id} value={b.id}>{b.name.toUpperCase()}</option>)}
           </select>
-          <input className="box" value={chapter} onChange={(e) => setChapter(Math.max(1, parseInt(e.target.value) || 1))} style={{ maxWidth: 90 }} inputMode="numeric" />
+          <input className="box" aria-label="Chapter" value={chapter} onChange={(e) => setChapter(Math.max(1, parseInt(e.target.value) || 1))} style={{ maxWidth: 90 }} inputMode="numeric" />
           <button className="btn" onClick={() => load()}>READ</button>
           <button className="ghost" onClick={() => { const c = Math.max(1, chapter - 1); setChapter(c); load(book, c); }}>←</button>
           <button className="ghost" onClick={() => { const c = Math.min(maxCh || chapter + 1, chapter + 1); setChapter(c); load(book, c); }}>→</button>
@@ -222,7 +223,7 @@ export function ReaderDesk() {
 
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem("iss.reader");
+      const raw = userStorage.getItem("iss.reader");
       if (raw) {
         const j = JSON.parse(raw);
         setTitle(j.title ?? ""); setText(j.text ?? ""); setPage(j.page ?? 0);
@@ -235,7 +236,7 @@ export function ReaderDesk() {
     rd.onload = () => {
       const t = String(rd.result ?? "");
       setTitle(f.name.toUpperCase()); setText(t); setPage(0);
-      try { window.localStorage.setItem("iss.reader", JSON.stringify({ title: f.name.toUpperCase(), text: t.slice(0, 900000), page: 0 })); } catch { /* quota */ }
+      try { userStorage.setItem("iss.reader", JSON.stringify({ title: f.name.toUpperCase(), text: t.slice(0, 900000), page: 0 })); } catch { /* quota */ }
     };
     rd.readAsText(f);
   }
@@ -248,10 +249,10 @@ export function ReaderDesk() {
     const np = Math.max(0, Math.min(pages - 1, p));
     setPage(np);
     try {
-      const raw = window.localStorage.getItem("iss.reader");
+      const raw = userStorage.getItem("iss.reader");
       if (raw) {
         const j = JSON.parse(raw);
-        window.localStorage.setItem("iss.reader", JSON.stringify({ ...j, page: np }));
+        userStorage.setItem("iss.reader", JSON.stringify({ ...j, page: np }));
       }
     } catch { /* ignore */ }
   }
@@ -381,7 +382,7 @@ function DocumentsDesk({ symbol }: { symbol: string }) {
       const txt = await chatComplete(
         [
           { role: "system", content: aiSystem.filingBrief() },
-          { role: "user", content: `SECURITY: ${d?.name ?? symbol} (${d?.base ?? symbol})\nFILINGS READ: ${src.length}, NEWEST ${docDate(src[0]!.ts)}\n\n${corpus}` },
+          { role: "user", content: `SECURITY: ${d?.name ?? symbol} (${d?.base ?? symbol})\nFILINGS READ: ${src.length}, NEWEST ${docDate(src[0]!.ts)}\n\n${untrusted("FILINGS", corpus)}` },
         ],
         { apiKey: store.getORKey(), model: store.getORModel() }
       );

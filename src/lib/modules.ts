@@ -161,6 +161,7 @@ MODULES.push(
   m("139", "run_fund_desk", "Mutual Funds & ETFs", "Market", "Every AMFI scheme with NAV history, rolling and calendar-year returns, and NSE ETFs against their own NAV. Adds fund units to the portfolio."),
   m("140", "run_flows_board", "Flows & Derivatives", "Options", "Foreign and mutual fund cash flows, who holds index futures, futures basis and roll, open-interest build-up, put/call and implied volatility."),
   m("141", "run_data_sources", "Data Sources", "Terminal", "Where each desk's numbers come from, how late they run, how often they refresh and when each source last answered."),
+  m("142", "run_option_pairs", "Option Pairs", "Options", "Pairs among India's 209 option stocks and 5 indices whose prices move together: live gap, how it is moving, and which side a call or a put would sit on, with its past record."),
 );
 
 export const MODULE_MAP: Record<string, ModuleInfo> = Object.fromEntries(MODULES.map((x) => [x.id, x]));
@@ -176,3 +177,25 @@ export function resolveFuncId(id: string): string {
 }
 
 export const CATEGORIES: string[] = Array.from(new Set(MODULES.map((x) => x.category)));
+
+// Desks where a ticker is meaningless: news wires, market/macro boards,
+// screeners, readers, portfolio-style tools. Panels and headers hide the
+// symbol chrome for these (data flow untouched — symbol stays in spec).
+export const SYMBOL_LESS = new Set([
+  "38", "41", "44", "45", "46", "47", "49", "51", "53",
+  "65", "67", "72", "73", "75",
+  "101", "102", "104", "107", "108", "109", "110", "111",
+  "114", "115", "SET", "116",
+  // Notebook-port universe scans: ticker is meaningless (universe pill inside).
+  "76", "77", "78", "79", "80", "82", "83", "84",
+  // 118 POLD — the subject is a person and a public register, not a security.
+  "118",
+  // 120–132 FIXED INCOME — bonds are addressed by ISIN, not an equity ticker.
+  "120", "121", "122", "123", "124", "125", "126", "127", "128", "129", "130", "131", "132",
+  // Boards that cover a list or a whole market.
+  "133", "135", "136", "137", "138", "139", "140", "141", "142",
+]);
+
+/** Desks drawn by components/BoardDesks.tsx. Its map must name each of these. */
+export const BOARD_DESKS = ["101", "102", "133", "134", "135", "136", "137", "138", "139", "140", "141", "142"] as const;
+export const BOARD_IDS: ReadonlySet<string> = new Set(BOARD_DESKS);

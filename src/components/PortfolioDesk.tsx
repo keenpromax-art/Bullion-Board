@@ -174,7 +174,7 @@ export default function PortfolioDesk({ symbol, onOpen }: { symbol: string; onOp
           {splits.length > 0 && <p className="neg" style={{ margin: "6px 0 0", fontSize: 12 }}>{splits.join(", ")} SPLIT OR GAVE A BONUS THAT IS NOT IN YOUR LEDGER. P&amp;L AND RETURNS ARE WRONG UNTIL YOU ADD IT BELOW.</p>}
           {undated.length > 0 && <p className="faint" style={{ margin: "6px 0 0", fontSize: 11 }}>LEFT OUT OF XIRR AND TIME-WEIGHTED, NO PURCHASE DATE: {undated.join(", ")}. DELETE THE OPENING ENTRY AND ADD THE REAL BUY TO INCLUDE THEM.</p>}
           {b.failed.length > 0 && <p className="neg" style={{ margin: "6px 0 0", fontSize: 11 }}>NO PRICE FOR {b.failed.map(label).join(", ")}. LEFT OUT OF VALUE AND P&amp;L. <button className="ghost" style={small} onClick={b.refresh}>RETRY</button></p>}
-          {!all && ledger.problems.map((p) => <p key={p} className="neg" style={{ margin: "6px 0 0", fontSize: 11 }}>{p}</p>)}
+          {ledger.problems.map((p) => <p key={p} className="neg" style={{ margin: "6px 0 0", fontSize: 11 }}>{p}</p>)}
         </div>
       )}
 

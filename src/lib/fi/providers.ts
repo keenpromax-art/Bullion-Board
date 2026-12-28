@@ -6,7 +6,7 @@
 // ERROR legs — never filled with demo numbers.
 //
 // Access findings (verified against official documentation):
-//  * FRED keyless CSV — public graph endpoint, daily/monthly, no key.
+//  * FRED API — the reader's own key, never kept (its terms forbid storing).
 //  * US Treasury XML — public, no key, once per US business day ~15:30 ET. The
 //    full-year feed is used so 1W/1M comparisons come from the same source.
 //  * NY Fed markets API — public JSON, no key, ~08:00 ET each business day.
@@ -19,6 +19,7 @@
 //    use; their adapters return UNAVAILABLE with a documented reason instead
 //    of fabricating a feed. FRED/OECD supplies their rates as attribution.
 
+import { fredObservations as fredSeries } from "../fred";
 import type { MdClassification, ObsStatus, Observation, ProviderLeg } from "./types";
 
 export type { ProviderLeg } from "./types";
@@ -116,7 +117,7 @@ export function num(v: unknown): number {
   return Number.isFinite(n) ? n : NaN;
 }
 
-// ---------------- FRED (keyless graph CSV) ----------------
+// ---------------- FRED (the reader's own key, nothing kept) ----------------
 
 export const FRED_SERIES = {
   // VERIFIED: INDIRLTLT01STM is the live FRED/OECD series for India's 10Y
@@ -136,39 +137,23 @@ export const FRED_SERIES = {
 
 export type FredKey = keyof typeof FRED_SERIES;
 
-// FRED answers 403 to a burst of parallel requests, so its calls are queued.
-let fredQueue: Promise<unknown> = Promise.resolve();
-function fredText(url: string): Promise<string> {
-  const run = fredQueue.then(() => fetchText(url, { timeoutMs: 15_000 }));
-  fredQueue = run.catch(() => undefined);
-  return run;
-}
-
-export async function fredObservations(key: FredKey, limit = 30, ttlMs = 6 * 3600_000): Promise<ProviderLeg> {
+export async function fredObservations(key: FredKey, apiKey: string, limit = 30): Promise<ProviderLeg> {
   const def = FRED_SERIES[key];
-  const cacheKey = `fred:${def.id}:${limit}`;
-  const cached = fromCache<ProviderLeg>(cacheKey, ttlMs);
-  if (cached) return cached;
-  const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(def.id)}`;
   try {
-    const text = await fredText(url);
-    const rows = text.split(/\r?\n/).slice(1).map((line) => line.trim().split(","))
-      .filter((p) => p.length >= 2 && /^\d{4}-\d{2}-\d{2}/.test(p[0]))
-      .map((p) => ({ date: p[0].slice(0, 10), value: num(p[1]) }))
-      .filter((r) => Number.isFinite(r.value));
+    const rows = (await fredSeries(def.id, apiKey, { limit })).reverse();
     if (!rows.length) throw new Error("empty FRED response");
     // FRED publishes these series in percent. Normalise to decimal so every
     // FI rate observation (FRED / Treasury / NY Fed) shares one unit; the
     // conversion is recorded on each observation, not silently applied.
     const stale = isStale(rows[rows.length - 1].date, def.frequency);
-    const out = rows.slice(-limit).map((r) => obs({
+    const out = rows.map((r) => obs({
       status: stale ? "STALE" : "OK",
       id: def.id, label: def.label, source: "FRED", sourceUrl: `https://fred.stlouisfed.org/series/${def.id}`,
       observedAt: r.date, currency: def.currency, frequency: def.frequency,
       value: r.value / 100, unit: "decimal", classification: "HISTORICAL",
       note: `${def.unit} SOURCE — CONVERTED TO DECIMAL FOR CROSS-SOURCE COMPARISON. OFFICIAL HISTORICAL SERIES, NOT A LIVE QUOTE.`,
     }));
-    return putCache(cacheKey, leg(out, [], "FRED — keyless graph CSV, published historical observations"));
+    return leg(out, [], "FRED — published historical observations");
   } catch (e: unknown) {
     return leg([], [`FRED ${def.id}: ${e instanceof Error ? e.message : String(e)}`], "FRED");
   }

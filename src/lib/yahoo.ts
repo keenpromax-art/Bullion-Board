@@ -148,6 +148,42 @@ export async function fetchHistoryTick(
   return fetchChart(symbol, range, interval);
 }
 
+/** Last trade and today's prints for one symbol, from the batched spark feed. */
+export interface SparkQuote extends LiveTick {
+  /** Previous close, or null when Yahoo gives none. */
+  prev: number | null;
+  points: Array<[epoch: number, close: number]>;
+}
+
+/** Yahoo refuses more than this many symbols in one spark request. */
+const SPARK_BATCH = 20;
+
+/**
+ * Many symbols in a few requests, never cached here: this is the live path.
+ * A batch that fails is left out, so callers see fewer symbols, not an error.
+ */
+export async function fetchSpark(symbols: string[], range: string, interval: string): Promise<Map<string, SparkQuote>> {
+  const batches: string[][] = [];
+  for (let i = 0; i < symbols.length; i += SPARK_BATCH) batches.push(symbols.slice(i, i + SPARK_BATCH));
+  const out = new Map<string, SparkQuote>();
+  await Promise.all(batches.map(async (batch) => {
+    try {
+      const res = await yahooFetch(`/v7/finance/spark?symbols=${batch.map(encodeURIComponent).join(",")}&range=${range}&interval=${interval}`, { cache: "no-store" }, 1);
+      for (const r of (await res.json())?.spark?.result ?? []) {
+        const x = r?.response?.[0], meta = x?.meta ?? {}, prev = meta.previousClose ?? meta.chartPreviousClose;
+        if (!(meta.regularMarketPrice > 0) || typeof meta.regularMarketTime !== "number") continue;
+        const closes: Array<number | null> = x.indicators?.quote?.[0]?.close ?? [];
+        const points: SparkQuote["points"] = [];
+        (x.timestamp ?? []).forEach((t: number, i: number) => { const c = closes[i]; if (typeof c === "number" && c > 0) points.push([t, c]); });
+        out.set(r.symbol, { price: meta.regularMarketPrice, epoch: meta.regularMarketTime, prev: prev > 0 ? prev : null, points });
+      }
+    } catch {
+      /* this batch is missing from the answer */
+    }
+  }));
+  return out;
+}
+
 // ---- Unknown-ticker handling ----
 // A typo (APPL for AAPL) or company name (APPLE) 404s on the chart API.
 // That is NOT feed throttling — it needs typo resolution, not a retry.

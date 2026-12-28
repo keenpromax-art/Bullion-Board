@@ -597,7 +597,7 @@ function Thermometer({ signals }: { signals: SignalRow[] }) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "186px 1fr 64px 58px",
+          gridTemplateColumns: "min(186px, 38%) minmax(0, 1fr) 64px 58px",
           gap: 8,
           fontSize: 10,
           letterSpacing: "0.08em",
@@ -649,7 +649,7 @@ function Thermometer({ signals }: { signals: SignalRow[] }) {
             key={s.pair}
             style={{
               display: "grid",
-              gridTemplateColumns: "186px 1fr 64px 58px",
+              gridTemplateColumns: "min(186px, 38%) minmax(0, 1fr) 64px 58px",
               gap: 8,
               alignItems: "center",
               fontSize: 12,

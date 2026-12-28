@@ -327,7 +327,7 @@ export const OPENING_TARGETS: OpeningTarget[] = [
   },
 ];
 
-export const DEFAULT_TARGET_KEY = "NIFTY";
+export { DEFAULT_TARGET_KEY } from "./defaults";
 
 /** Why each market group is offered on the terms it is offered. Rendered on the rail. */
 export const MARKET_GROUP_NOTE: Record<MarketGroup, string> = {
@@ -830,8 +830,22 @@ export const MODEL_PROVENANCE = {
   oosSpreadPct: 1.16,
   oosBrier: 0.186,
   oosRmseGainPct: 30.9,
+  /**
+   * What a published call was worth on PRICE, walk-forward on the same
+   * sessions (measured 2026-12-25 by /api/opening/history `movement`):
+   * the session closed on the called side of the prior close dayHitPct of the
+   * time, for a mean dayCapturedPct move — almost all of it the gap itself
+   * (gapCapturedPct). After the open (open -> close) the move kept going the
+   * called way only intradayHitPct of the time, which is a coin: overnight
+   * markets and the first hour both failed to predict it, so the desk does not
+   * claim it.
+   */
+  movement: { calls: 121, dayHitPct: 79.4, dayCapturedPct: 0.57, gapCapturedPct: 0.58, intradayHitPct: 51.5, intradayCapturedPct: -0.01 },
   /** The engine this one replaced, scored on the same 354 sessions. */
-  previous: { corr: 0.58, rmseGainPct: 12.4, brier: 0.208, calls: 50, signAgreement: 93.6 },
+  previous: {
+    corr: 0.58, rmseGainPct: 12.4, brier: 0.208, calls: 50, signAgreement: 93.6,
+    movement: { calls: 50, dayHitPct: 79.6, dayCapturedPct: 0.7 },
+  },
   ensembleNote:
     "WHAT CHANGED: EVERY LEG IS NOW READ AS ITS MOVE SINCE NIFTY'S OWN 15:30 IST CLOSE, AND THE FORECAST IS A WEIGHTED SUM OF THOSE MOVES RATHER THAN AN AVERAGE OF SATURATED VOTES. OUT OF SAMPLE THE FORECAST'S CORRELATION WITH THE GAP ROSE FROM 0.58 TO 0.72 AND ITS RMSE GAIN FROM 12% TO 31%; AT ITS GATE IT PUBLISHES 2.4x AS MANY CALLS (122 vs 50) AT THE SAME ~94% HIT RATE. THE RUPEE, THE DOW FUTURE AND THE ASX CARRY TWO THIRDS OF THE WEIGHT.",
 };
@@ -1115,6 +1129,196 @@ export function buildConfirm(
     headline: `GAP HOLDING ON ${breadthPct === null ? "NO BREADTH" : `${breadthPct >= 0 ? "POSITIVE" : "MIXED"} ${Math.abs(breadthPct).toFixed(0)}% BREADTH`}`,
     verdict: dir > 0 ? "GREEN" : "RED",
   };
+}
+
+// ---- DAY MODEL — the whole session's price move -------------------------
+//
+// The gap model above predicts the first print. This one predicts where the
+// session CLOSES against the prior close — the move a position held from the
+// prior close earns. It is built on top of the gap forecast, not beside it:
+//
+//   DAY = a + b × GAP FORECAST + c × CRUDE MOVE + d × RUPEE MOVE
+//
+// (both moves since the Nifty close, capped at ±3%). Crude and the rupee are
+// the only legs that measurably move the day beyond what they already put into
+// the gap: the rupee's day effect is SMALLER than its gap effect (part of an
+// overnight rupee move is given back after the open, d > 0 against a negative
+// gap beta), and crude keeps pulling the market the same way through the day.
+// Adding the other eight legs, or the first hour of trading, did not help out
+// of sample.
+//
+// Walk-forward on 354 sessions (2025-07 -> 2026-12; refit every 20 sessions on
+// each fold's own gap forecast, scored only on later sessions), measured by
+// /api/opening/history `dayModel`:
+//
+//                               gap forecast alone    day model
+//   r with the day move               0.484             0.478
+//   Brier on P(close up)              0.221             0.220   (0.250 = a coin)
+//   calls at ±0.30%                    121               144
+//   day hit rate on those              79.4%             79.8%
+//   total move captured              +68.8%            +82.8%
+//
+// So it does NOT forecast the day more accurately than the gap forecast does;
+// a research variant that looked better (r 0.52) did not survive this stricter
+// rebuild, and the desk says so. What it adds is a probability that is
+// calibrated FOR THE CLOSE (stated 84% on its calls, 83% came true) and 19%
+// more calls at the same hit rate, which is where the extra move comes from.
+// Its accuracy is also uneven: r 0.64 in the first half of the window, 0.31 in
+// the second.
+
+export interface DayModel {
+  intercept: number;
+  /** Day % per 1% of gap forecast. */
+  gapSlope: number;
+  /** Extra day % per 1% move in crude / in USDINR since the Nifty close. */
+  crude: number;
+  inr: number;
+  /** Out-of-sample residual sd of the day forecast, by band key (CALM / REST). */
+  residSd: Record<string, number>;
+}
+
+export const DAY_MODEL: DayModel = {
+  intercept: -0.013,
+  gapSlope: 0.944,
+  crude: -0.043,
+  inr: 0.225,
+  residSd: { CALM: 0.564, REST: 0.88 },
+};
+/** Spread of each extra leg's capped move, for widening σ when it is missing. */
+const DAY_LEG_SD = { CRUDE: 1.683, USDINR: 0.148 };
+
+/** A day call is published when the expected close-to-close move clears this, in %. */
+export const DAY_GATE = 0.30;
+
+export const DAY_PROVENANCE = {
+  sessions: 354,
+  window: "2025-07-18 -> 2026-12",
+  oosCorr: 0.478,
+  gapOnlyCorr: 0.484,
+  oosBrier: 0.22,
+  gapOnlyBrier: 0.221,
+  calls: 144,
+  hitPct: 79.8,
+  statedPct: 83.8,
+  capturedPct: 0.575,
+  totalPct: 82.8,
+  gapOnlyCalls: 121,
+  gapOnlyTotalPct: 68.8,
+  method: "DAY = a + b × GAP FORECAST + c × CRUDE + d × USDINR, EACH MOVE SINCE THE 15:30 IST NIFTY CLOSE CAPPED AT ±3%, ORDINARY LEAST SQUARES ON THE PRIOR-CLOSE → CLOSE MOVE",
+};
+
+export interface DayScore {
+  /** Expected close vs prior close, %. */
+  expectedPct: number | null;
+  /** What each input adds to it, %. */
+  parts: { intercept: number; gap: number | null; crude: number | null; inr: number | null };
+  sigmaPct: number;
+  /** P(the session closes above the prior close). */
+  probUp: number | null;
+  /** THE DAY SCORE: 2 × P(close up) − 1. */
+  score: number | null;
+  verdict: Verdict;
+  /** P(the day verdict is graded a hit) — same grading as the gap call, on the close. */
+  confidence: number;
+  gate: number;
+  band: string;
+  /** Inputs the day model could not read, which widened σ. */
+  missing: string[];
+}
+
+const capMove = (v: number | null | undefined) =>
+  v === null || v === undefined || !isFinite(v) ? null : Math.max(-INPUT_CLIP, Math.min(INPUT_CLIP, v));
+
+/**
+ * The day forecast from a built gap score. `gapSigma` carries the gap model's
+ * own uncertainty through (a missing gap leg widens the day call too).
+ */
+export function buildDayScore(score: Score, model: DayModel = DAY_MODEL): DayScore {
+  const band = gapBand(score.regime);
+  const sd0 = model.residSd[band.key] ?? DAY_MODEL.residSd[band.key] ?? 0.8;
+  const legOf = (key: string) => score.legs.find((l) => l.key === key);
+  const crude = capMove(legOf("CRUDE")?.chg);
+  const inr = capMove(legOf("USDINR")?.chg);
+  const egap = score.expectedGapPct;
+  const missing: string[] = [];
+  let extra = 0;
+  if (crude === null) { missing.push("CRUDE"); extra += (model.crude * DAY_LEG_SD.CRUDE) ** 2; }
+  if (inr === null) { missing.push("USDINR"); extra += (model.inr * DAY_LEG_SD.USDINR) ** 2; }
+  // The gap forecast's own widening for missing/stale gap legs, carried through the slope.
+  const gapWiden = Math.max(0, score.sigmaPct ** 2 - band.residSd ** 2) * model.gapSlope ** 2;
+  const sigma = Math.sqrt(sd0 ** 2 + extra + gapWiden);
+  const parts = {
+    intercept: round3(model.intercept),
+    gap: egap === null ? null : round3(model.gapSlope * egap),
+    crude: crude === null ? null : round3(model.crude * crude),
+    inr: inr === null ? null : round3(model.inr * inr),
+  };
+  const exp = egap === null ? null : model.intercept + model.gapSlope * egap + model.crude * (crude ?? 0) + model.inr * (inr ?? 0);
+  let verdict: Verdict = "NO_DATA";
+  if (exp === null || score.verdict === "NO_DATA") verdict = "NO_DATA";
+  else if (Math.abs(exp) >= DAY_GATE) verdict = exp > 0 ? "GREEN" : "RED";
+  else verdict = "FLAT";
+  const probUp = exp === null ? null : normCdf(exp / sigma);
+  return {
+    expectedPct: exp === null ? null : round3(exp),
+    parts,
+    sigmaPct: round3(sigma),
+    probUp: probUp === null ? null : round3(probUp),
+    score: probUp === null ? null : round3(2 * probUp - 1),
+    verdict,
+    confidence: exp === null || verdict === "NO_DATA" ? 0 : round3(hitProbability(verdict, exp, sigma)),
+    gate: DAY_GATE,
+    band: band.key,
+    missing,
+  };
+}
+
+/**
+ * Fits the day model on training rows: ordinary least squares of the day move
+ * on [1, gap forecast, crude, rupee], residual sd by band. Returns null when
+ * there are too few rows or the system is singular.
+ */
+export function fitDayModel(
+  rows: Array<{ egap: number; crude: number | null; inr: number | null; day: number; band: string }>
+): DayModel | null {
+  if (rows.length < 40) return null;
+  const feats = rows.map((r) => [1, r.egap, capMove(r.crude) ?? 0, capMove(r.inr) ?? 0]);
+  const K = 4;
+  const A = Array.from({ length: K }, () => new Array<number>(K + 1).fill(0));
+  rows.forEach((r, n) => {
+    const f = feats[n]!;
+    for (let i = 0; i < K; i++) {
+      for (let j = 0; j < K; j++) A[i]![j]! += f[i]! * f[j]!;
+      A[i]![K]! += f[i]! * r.day;
+    }
+  });
+  // Gaussian elimination with partial pivoting.
+  for (let c = 0; c < K; c++) {
+    let p = c;
+    for (let r = c + 1; r < K; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[p]![c]!)) p = r;
+    if (Math.abs(A[p]![c]!) < 1e-9) return null;
+    [A[c], A[p]] = [A[p]!, A[c]!];
+    for (let r = 0; r < K; r++) {
+      if (r === c) continue;
+      const k = A[r]![c]! / A[c]![c]!;
+      for (let j = c; j <= K; j++) A[r]![j]! -= k * A[c]![j]!;
+    }
+  }
+  const b = A.map((row, i) => row[K]! / row[i]!);
+  const res: Record<string, number[]> = { CALM: [], REST: [] };
+  rows.forEach((r, n) => {
+    const f = feats[n]!;
+    const fit = f.reduce((a, v, i) => a + v * b[i]!, 0);
+    (res[r.band] ??= []).push(r.day - fit);
+  });
+  const all = [...(res.CALM ?? []), ...(res.REST ?? [])];
+  const sdOf = (a: number[]) => {
+    const m = a.reduce((s, v) => s + v, 0) / a.length;
+    return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, a.length - 1));
+  };
+  const residSd: Record<string, number> = {};
+  for (const k of ["CALM", "REST"]) residSd[k] = (res[k]?.length ?? 0) >= 20 ? sdOf(res[k]!) : sdOf(all);
+  return { intercept: b[0]!, gapSlope: b[1]!, crude: b[2]!, inr: b[3]!, residSd };
 }
 
 // ---- Grading (backtest) ---------------------------------------------------

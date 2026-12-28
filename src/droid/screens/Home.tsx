@@ -6,7 +6,6 @@
 import { useCallback, useMemo, useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { chatComplete, aiSystem, NO_INVENT } from "@/lib/ai";
 import { store } from "@/lib/store";
 import { droidStore, todayKey } from "../lib/droidStore";
 import { useApi, useApiPoll, useQuotes, useMounted } from "../lib/quotes";
@@ -67,6 +66,10 @@ interface OpeningResp {
   gap?: { gapPct?: number | null } | null;
   caveats?: string[];
   predict?: OpeningScore;
+  /** Walk-forward price record of a published call (module 109 MODEL_PROVENANCE.movement). */
+  model?: { movement?: { dayHitPct?: number; dayCapturedPct?: number; intradayHitPct?: number } } | null;
+  /** The day model: where the session closes vs the prior close. */
+  day?: { verdict?: string; expectedPct?: number | null; probUp?: number | null } | null;
 }
 
 export default function Home() {
@@ -135,6 +138,7 @@ export default function Home() {
         .join(", ");
       const b = breadth.data;
       const wl = (lists[0]?.symbols ?? []).slice(0, 8).join(", ");
+      const { chatComplete, aiSystem, NO_INVENT } = await import("@/lib/ai");
       const text = await chatComplete(
         [
           {
@@ -164,8 +168,8 @@ export default function Home() {
     }
   }, [indices, breadth.data, news.data, lists]);
 
-  const allLoading = market.loading && breadth.loading;
-  const anyError = market.error && breadth.error;
+  const allLoading = market.loading && !market.data;
+  const anyError = market.error && breadth.error && !market.data && !breadth.data;
 
   return (
     <div>
@@ -270,6 +274,13 @@ export default function Home() {
             {opening.data.target ?? "—"} · SLOT {opening.data.currentSlot ?? "—"} · REGIME {op?.regime ?? "—"} ·
             CONF {pct((op?.confidence ?? 0) * 100, 0)} · COVERAGE {pct((op?.coverage ?? 0) * 100, 0)}
           </div>
+          {opening.data.day ? (
+            <div className="dx-note">
+              DAY CALL {opening.data.day.verdict === "GREEN" ? "CLOSE UP" : opening.data.day.verdict === "RED" ? "CLOSE DOWN" : opening.data.day.verdict === "FLAT" ? "NONE" : "—"}
+              {" · "}EXP CLOSE {opening.data.day.expectedPct != null ? `${signed(opening.data.day.expectedPct, 2)}%` : "—"}
+              {" · "}P(CLOSE UP) {opening.data.day.probUp != null ? pct(opening.data.day.probUp * 100, 0) : "—"}
+            </div>
+          ) : null}
           {opening.data.vix?.last != null && (
             <div className="dx-note">INDIA VIX {num(opening.data.vix.last, 2)}</div>
           )}
@@ -279,6 +290,12 @@ export default function Home() {
           {opVerdict === "NO_DATA" ? (
             <div className="dx-note" style={{ color: "var(--dx-sub)" }}>
               COVERAGE BELOW THE FLOOR — NO DIRECTION PUBLISHED, NOTHING INVENTED.
+            </div>
+          ) : opVerdict === "GREEN" || opVerdict === "RED" ? (
+            <div className="dx-note" style={{ color: "var(--dx-sub)" }}>
+              CALLS LIKE THIS CLOSED ON THE CALLED SIDE {opening.data.model?.movement?.dayHitPct != null ? pct(opening.data.model.movement.dayHitPct, 1) : "—"} OF
+              THE TIME · AFTER THE OPEN {opening.data.model?.movement?.intradayHitPct != null ? pct(opening.data.model.movement.intradayHitPct, 1) : "—"}, A
+              COIN — THE EDGE IS THE GAP, NOT THE CHASE.
             </div>
           ) : opVerdict === "FLAT" ? (
             <div className="dx-note" style={{ color: "var(--dx-sub)" }}>
@@ -294,9 +311,9 @@ export default function Home() {
       ) : null}
 
       <H right={<Link href="/watchlist" style={{ fontSize: 10 }}>WATCHLIST →</Link>}>YOUR WATCHLIST</H>
-      {quotes.loading ? (
+      {quotes.loading && !quotes.data ? (
         <Skeleton rows={3} height={52} />
-      ) : quotes.error ? (
+      ) : quotes.error && !quotes.data ? (
         <ErrorState what="WATCHLIST QUOTES" retry={quotes.refresh} detail={quotes.error} />
       ) : watch.length === 0 ? (
         <EmptyState
@@ -329,13 +346,13 @@ export default function Home() {
       <div className="dx-grid2">
         <div className="dx-cell">
           <span className="dx-l">STOCKS MOVED &gt;3%</span>
-          <span className="dx-v">{breadth.loading ? "…" : breadth.error ? "—" : String(movers)}</span>
+          <span className="dx-v">{breadth.loading && !breadth.data ? "…" : breadth.error && !breadth.data ? "—" : String(movers)}</span>
           <span className="dx-l" style={{ color: "var(--dx-faint)" }}>NIFTY-50 PROXY</span>
         </div>
         <div className="dx-cell">
           <span className="dx-l">ADV / DEC</span>
           <span className="dx-v">
-            {breadth.loading ? "…" : breadth.error ? "—" : `${num(breadth.data?.adv, 0)} / ${num(breadth.data?.dec, 0)}`}
+            {breadth.loading && !breadth.data ? "…" : breadth.error && !breadth.data ? "—" : `${num(breadth.data?.adv, 0)} / ${num(breadth.data?.dec, 0)}`}
           </span>
           <span className="dx-l" style={{ color: "var(--dx-faint)" }}>
             {breadth.data ? `${breadth.data.count}/${breadth.data.universe} SCANNED` : "SCANNING…"}
@@ -343,7 +360,7 @@ export default function Home() {
         </div>
         <div className="dx-cell">
           <span className="dx-l">NEWS ON THE WIRE</span>
-          <span className="dx-v">{news.loading ? "…" : news.error ? "—" : String(news.data?.count ?? "—")}</span>
+          <span className="dx-v">{news.loading && !news.data ? "…" : news.error && !news.data ? "—" : String(news.data?.count ?? "—")}</span>
           <span className="dx-l" style={{ color: "var(--dx-faint)" }}>
             {news.data ? `${news.data.bull} BULL / ${news.data.bear} BEAR` : "WIRE OFF"}
           </span>

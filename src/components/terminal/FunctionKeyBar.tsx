@@ -18,7 +18,6 @@ export default function FunctionKeyBar({ onTrigger }: { onTrigger: (funcId: stri
           className="fkey"
           onClick={() => onTrigger(d.funcId, d.label)}
           title={`${d.key} — ${d.label} (${codeFor(d.funcId)})`}
-          aria-label={`${d.key} ${d.label}`}
         >
           <span className="k">{d.key}</span>
           <span className="l">{d.label}</span>

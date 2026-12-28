@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { userStorage } from "@/lib/profiles";
 
 export const TOUR_KEY = "bb.tour.seen.v1";
 
 export function hasSeenTour(): boolean {
   if (typeof window === "undefined") return true;
   try {
-    return !!window.localStorage.getItem(TOUR_KEY);
+    return !!userStorage.getItem(TOUR_KEY);
   } catch {
     return true;
   }
@@ -16,7 +17,7 @@ export function hasSeenTour(): boolean {
 export function markTourSeen(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(TOUR_KEY, "1");
+    userStorage.setItem(TOUR_KEY, "1");
   } catch { /* ignore */ }
 }
 
@@ -25,9 +26,9 @@ export function markTourSeen(): void {
 export function isFirstRun(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    if (window.localStorage.getItem(TOUR_KEY)) return false;
-    if (window.localStorage.getItem("bb.workspace.shell.v1")) return false;
-    if (window.localStorage.getItem("bb.workspace.active.v2")) return false;
+    if (userStorage.getItem(TOUR_KEY)) return false;
+    if (userStorage.getItem("bb.workspace.shell.v1")) return false;
+    if (userStorage.getItem("bb.workspace.active.v2")) return false;
     return true;
   } catch {
     return false;
